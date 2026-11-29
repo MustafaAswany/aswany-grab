@@ -2,7 +2,12 @@ package com.aswany.grab
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -61,5 +66,53 @@ object AppUpdater {
             if (name.endsWith(".apk") && name.contains(abi)) url = a.optString("browser_download_url")
         }
         Update(tag.trimStart('v'), url ?: RELEASES_PAGE, json.optString("body"))
+    }
+
+    /** Downloads the update APK inside the app, reporting 0..1 progress. */
+    suspend fun download(ctx: Context, u: Update, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
+        val dir = File(ctx.cacheDir, "updates").apply { deleteRecursively(); mkdirs() }
+        val file = File(dir, "AswanyGrab-${u.version}.apk")
+        val c = URL(u.apkUrl).openConnection() as HttpURLConnection
+        c.instanceFollowRedirects = true
+        c.connectTimeout = 20000; c.readTimeout = 30000
+        if (c.responseCode !in 200..299) error("HTTP ${c.responseCode}")
+        val total = c.contentLengthLong
+        var done = 0L
+        var last = 0L
+        c.inputStream.use { input ->
+            file.outputStream().use { out ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    done += n
+                    val now = System.currentTimeMillis()
+                    if (total > 0 && now - last > 150) { last = now; onProgress(done.toFloat() / total) }
+                }
+            }
+        }
+        onProgress(1f)
+        file
+    }
+
+    fun canInstall(ctx: Context) = Build.VERSION.SDK_INT < 26 || ctx.packageManager.canRequestPackageInstalls()
+
+    /** Android 8+: the user must allow this app to install updates (one time). */
+    fun openInstallPermission(ctx: Context) {
+        if (Build.VERSION.SDK_INT < 26) return
+        ctx.startActivity(
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
+    fun install(ctx: Context, file: File) {
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
+        ctx.startActivity(
+            Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 }

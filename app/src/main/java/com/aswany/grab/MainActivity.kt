@@ -129,6 +129,12 @@ fun MainScreen(tabRequest: Int, onTabHandled: () -> Unit, incomingUrl: String?, 
 
     LaunchedEffect(tabRequest) { if (tabRequest >= 0) { tab = tabRequest; onTabHandled() } }
 
+    // Check GitHub for a newer version every time the app opens
+    val ctx = LocalContext.current
+    var appUpdate by remember { mutableStateOf<AppUpdater.Update?>(null) }
+    LaunchedEffect(Unit) { appUpdate = runCatching { AppUpdater.check(ctx) }.getOrNull() }
+    appUpdate?.let { UpdateDialog(it) { appUpdate = null } }
+
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     val storageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(Unit) {
@@ -570,21 +576,82 @@ fun SettingsScreen() {
             containerColor = Surface1,
         )
     }
-    update?.let { u ->
-        AlertDialog(
-            onDismissRequest = { update = null },
-            title = { Text("فيه إصدار جديد ${u.version}") },
-            text = { Text(u.notes.ifBlank { "نزّل الإصدار الجديد وثبّته فوق القديم." }, maxLines = 12) },
-            confirmButton = {
-                TextButton({
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u.apkUrl)))
-                    update = null
-                }) { Text("نزّل التحديث", color = BrandLight) }
-            },
-            dismissButton = { TextButton({ update = null }) { Text("بعدين", color = Muted) } },
-            containerColor = Surface1,
-        )
+    update?.let { u -> UpdateDialog(u) { update = null } }
+}
+
+/** "New version" dialog: downloads the APK in-app, then opens the installer. */
+@Composable
+fun UpdateDialog(u: AppUpdater.Update, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var progress by remember { mutableStateOf<Float?>(null) }
+    var file by remember { mutableStateOf<java.io.File?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var needPermission by remember { mutableStateOf(false) }
+    val downloading = progress != null && file == null
+
+    fun installNow(f: java.io.File) {
+        if (AppUpdater.canInstall(ctx)) { needPermission = false; AppUpdater.install(ctx, f) }
+        else { needPermission = true; AppUpdater.openInstallPermission(ctx) }
     }
+
+    AlertDialog(
+        onDismissRequest = { if (!downloading) onDismiss() },
+        title = { Text("فيه إصدار جديد ${u.version}") },
+        text = {
+            Column {
+                Text(u.notes.ifBlank { "التحديث هيتثبت فوق القديم، وتحميلاتك وإعداداتك هتفضل زي ما هي." }, maxLines = 10, color = Muted, fontSize = 14.sp)
+                if (downloading) {
+                    Spacer(Modifier.height(14.dp))
+                    LinearProgressIndicator(
+                        progress = { progress ?: 0f }, modifier = Modifier.fillMaxWidth(),
+                        color = BrandLight, trackColor = Surface2,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text("بينزّل… ${((progress ?: 0f) * 100).toInt()}%", fontSize = 12.sp, color = Muted)
+                }
+                if (needPermission) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("مرة واحدة بس: فعّل \"السماح من هذا المصدر\" للتطبيق وارجع دوس ثبّت.", fontSize = 13.sp)
+                }
+                error?.let {
+                    Spacer(Modifier.height(10.dp))
+                    Text(it, fontSize = 13.sp, color = MaterialTheme3Error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !downloading,
+                onClick = {
+                    val f = file
+                    when {
+                        f != null -> installNow(f)
+                        !u.apkUrl.endsWith(".apk") -> {
+                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u.apkUrl)))
+                            onDismiss()
+                        }
+                        else -> scope.launch {
+                            error = null
+                            progress = 0f
+                            runCatching { AppUpdater.download(ctx.applicationContext, u) { p -> progress = p } }
+                                .onSuccess { file = it; installNow(it) }
+                                .onFailure { error = "التنزيل فشل، اتأكد من النت وجرّب تاني."; progress = null }
+                        }
+                    }
+                },
+            ) {
+                Text(
+                    when { file != null -> "ثبّت"; downloading -> "بينزّل…"; else -> "حدّث دلوقتي" },
+                    color = BrandLight, fontWeight = FontWeight.Bold,
+                )
+            }
+        },
+        dismissButton = {
+            if (!downloading) TextButton(onDismiss) { Text("بعدين", color = Muted) }
+        },
+        containerColor = Surface1,
+    )
 }
 
 @Composable

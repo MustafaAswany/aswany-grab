@@ -75,6 +75,6 @@ jobs:
           target_commitish: ${{ github.sha }}
           files: out/*.apk
           body: |
-            ## Aswany Grab ${{ steps.ver.outputs.name }}
-            **أغلب الموبايلات:** نزّل ملف `arm64-v8a`.
-            الموبايلات القديمة جدًا: `armeabi-v7a`.
+            Aswany Grab ${{ steps.ver.outputs.name }}
+            أغلب الموبايلات: نزّل ملف arm64-v8a. الموبايلات القديمة جدًا: armeabi-v7a.
+            التحديث بيتثبت فوق القديم، وتحميلاتك وإعداداتك بتفضل زي ما هي.
