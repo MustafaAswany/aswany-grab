@@ -26,14 +26,18 @@ jobs:
 
       - name: Version
         id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            V="${GITHUB_REF#refs/tags/v}"
-          else
-            V="0.0.${GITHUB_RUN_NUMBER}-dev"
-          fi
+          V=$(sed -nE 's/.*appVersionName"\) as String\?\) \?: "([^"]+)".*/\1/p' app/build.gradle.kts)
           echo "name=$V" >> "$GITHUB_OUTPUT"
           echo "code=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
+          if gh release view "v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version $V"
 
       - name: Build
         run: |
@@ -63,9 +67,12 @@ jobs:
           path: out/*.apk
 
       - name: Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.ver.outputs.release == 'true' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.ver.outputs.name }}
+          name: Aswany Grab ${{ steps.ver.outputs.name }}
+          target_commitish: ${{ github.sha }}
           files: out/*.apk
           body: |
             ## Aswany Grab ${{ steps.ver.outputs.name }}
