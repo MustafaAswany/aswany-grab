@@ -35,8 +35,8 @@ jobs:
           arch: x86_64
           disk-size: 4096M
           script: bash scripts/emu-test.sh
-      - uses: actions/upload-artifact@v4
+      - name: Print screenshots
         if: always()
-        with:
-          name: shots
-          path: shots/
+        run: |
+          pip install -q pillow
+          python3 scripts/print-shots.py

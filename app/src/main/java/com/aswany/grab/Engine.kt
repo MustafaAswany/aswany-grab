@@ -447,7 +447,7 @@ object Engine {
             has("no space left", "enospc") -> ErrorKind.SPACE
             has("confirm you're not a bot", "confirm you’re not a bot", "ip is likely being blocked") -> ErrorKind.BOT
             has("login required", "empty media response") -> ErrorKind.LOGIN
-            has("rate-limit", "rate limit", "http error 429", "too many requests") -> ErrorKind.RATE
+            has("ip address is blocked", "rate-limit", "rate limit", "http error 429", "too many requests") -> ErrorKind.RATE
             has("unsupported url", "is not a valid url") -> ErrorKind.UNSUPPORTED
             has("private video", "log in", "login", "logged-in", "sign in", "cookies", "this video is private",
                 "account is private", "registered users") -> ErrorKind.LOGIN
