@@ -108,6 +108,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        Downloads.resume(this)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handle(intent)
@@ -233,7 +238,7 @@ fun HomeScreen(incomingUrl: String?, onUrlHandled: () -> Unit, goDownloads: () -
             .padding(horizontal = 18.dp)
             .padding(bottom = 24.dp),
     ) {
-        Header("Aswany Grab", "يوتيوب · إنستجرام · فيسبوك · بنترست · تيك توك وغيرهم")
+        Header("Aswany Downloader", "يوتيوب · إنستجرام · فيسبوك · بنترست · تيك توك وغيرهم")
 
         when (val e = engine) {
             Engine.State.Loading -> EngineBanner("بيجهّز محرك التحميل لأول مرة…", true)
@@ -297,7 +302,11 @@ fun HomeScreen(incomingUrl: String?, onUrlHandled: () -> Unit, goDownloads: () -
 
         Spacer(Modifier.height(18.dp))
         val analysis = rememberAnalysis(target, nonce)
-        AnalysisView(analysis, onRetry = { nonce++ }) { job ->
+        AnalysisView(analysis, onRetry = { nonce++ }, onQuick = { kind ->
+            target?.let { Downloads.enqueue(ctx, quickJob(ctx, it, kind)) }
+            input = ""; target = null
+            goDownloads()
+        }) { job ->
             Downloads.enqueue(ctx, job)
             input = ""; target = null
             goDownloads()
@@ -339,7 +348,7 @@ fun TipCard() {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text("أسرع طريقة", fontWeight = FontWeight.Bold)
-        Text("من أي تطبيق (إنستجرام، يوتيوب، فيسبوك…) دوس مشاركة ← اختار Aswany Grab، وهيطلعلك اختيار فيديو أو صوت أو صورة على طول.", color = Muted, fontSize = 14.sp)
+        Text("من أي تطبيق (إنستجرام، يوتيوب، فيسبوك…) دوس مشاركة ← اختار Aswany Downloader، وهيطلعلك اختيار فيديو أو صوت أو صورة على طول.", color = Muted, fontSize = 14.sp)
         Text("لو المحتوى خاص أو محتاج تسجيل دخول، سجّل حسابك مرة واحدة من الإعدادات.", color = Muted, fontSize = 14.sp)
     }
 }
@@ -415,7 +424,11 @@ fun JobCard(job: Job) {
                 Spacer(Modifier.height(2.dp))
                 val status = when (job.status) {
                     Status.QUEUED -> "مستني دوره"
-                    Status.RUNNING -> if (job.progress > 0) "${job.progress.toInt()}%" + (if (job.eta > 0) " · فاضل ${formatDuration(job.eta.toInt())}" else "") else "بيبدأ…"
+                    Status.RUNNING -> job.stage ?: listOfNotNull(
+                        "${job.progress.toInt()}%",
+                        if (job.speed > 0) formatSize(job.speed) + "/s" else null,
+                        if (job.eta > 0) "فاضل ${formatDuration(job.eta.toInt())}" else null,
+                    ).joinToString(" · ")
                     Status.DONE -> "اتحفظ في الاستوديو / الموسيقى"
                     Status.FAILED -> "فشل"
                     Status.CANCELED -> "اتلغى"
@@ -443,6 +456,7 @@ fun JobCard(job: Job) {
         if (job.status == Status.FAILED && job.error != null) {
             Spacer(Modifier.height(6.dp))
             Text(job.error, color = Muted, fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            job.detail?.let { CopyDetail(it) }
         }
     }
 }
@@ -538,7 +552,7 @@ fun SettingsScreen() {
                 onClick = {
                     scope.launch {
                         message = runCatching { Engine.update(ctx.applicationContext, nightly) }
-                            .getOrElse { "التحديث فشل: ${it.message}" }
+                            .getOrElse { "التحديث ماكملش: ${it.message}" }
                         engineVersion = runCatching { Engine.version(ctx) }.getOrDefault("")
                     }
                 },
@@ -551,7 +565,7 @@ fun SettingsScreen() {
         }
 
         Section("التطبيق") {
-            Text("Aswany Grab ${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 13.sp)
+            Text("Aswany Downloader ${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 13.sp)
             Spacer(Modifier.height(8.dp))
             Button(
                 onClick = {

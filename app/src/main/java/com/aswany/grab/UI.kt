@@ -46,8 +46,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -212,7 +214,8 @@ fun PickerContent(info: MediaInfo, onDownload: (Job) -> Unit) {
         Text(info.title, fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         val meta = listOfNotNull(
             info.site, info.uploader,
-            if (info.itemCount > 1) "${info.itemCount} عناصر" else null,
+            if (info.isPlaylist) "قايمة تشغيل" + (if (info.itemCount > 1) " (${info.itemCount} فيديو)" else "")
+            else if (info.itemCount > 1) "${info.itemCount} عناصر" else null,
         ).joinToString("  ·  ")
         Text(meta, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
@@ -234,14 +237,16 @@ fun PickerContent(info: MediaInfo, onDownload: (Job) -> Unit) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (k) {
                     Kind.VIDEO -> {
-                        Pill("أعلى جودة", height == 0) { height = 0 }
+                        Pill("أعلى جودة", height == 0, sub = heights.firstOrNull()?.let { h ->
+                            listOf(heightLabel(h), formatSize(info.sizeByHeight[h] ?: 0)).filter { it.isNotBlank() }.joinToString(" · ")
+                        }) { height = 0 }
                         heights.forEach { h ->
                             Pill(heightLabel(h), height == h, sub = formatSize(info.sizeByHeight[h] ?: 0)) { height = h }
                         }
                     }
                     Kind.AUDIO -> {
                         Pill("MP3", audio == "mp3", sub = "يشتغل على أي حاجة") { audio = "mp3" }
-                        Pill("M4A", audio == "m4a", sub = "جودة أعلى") { audio = "m4a" }
+                        Pill("M4A", audio == "m4a", sub = "أسرع في التجهيز") { audio = "m4a" }
                     }
                     Kind.IMAGE -> imageChoices.forEach { (id, label) ->
                         Pill(label, image == id) { image = id }
@@ -256,6 +261,7 @@ fun PickerContent(info: MediaInfo, onDownload: (Job) -> Unit) {
                 val base = Job(
                     id = Downloads.newId(), url = info.url, title = info.title,
                     thumb = info.thumbnail, kind = kind,
+                    infoPath = info.infoPath.takeIf { !info.isPlaylist }, strategy = info.strategy,
                 )
                 val job = when (kind) {
                     Kind.VIDEO -> base.copy(height = height)
@@ -282,24 +288,31 @@ fun PickerContent(info: MediaInfo, onDownload: (Job) -> Unit) {
 
 sealed interface Analysis {
     data object Idle : Analysis
-    data object Loading : Analysis
-    data class Failed(val msg: String) : Analysis
+    data class Loading(val stage: String = "بيجيب التفاصيل…") : Analysis
+    data class Failed(val msg: String, val detail: String? = null) : Analysis
     data class Ready(val info: MediaInfo) : Analysis
 }
 
 @Composable
-fun AnalysisView(state: Analysis, onRetry: () -> Unit, onDownload: (Job) -> Unit) {
+fun AnalysisView(state: Analysis, onRetry: () -> Unit, onQuick: (Kind) -> Unit, onDownload: (Job) -> Unit) {
     when (state) {
         Analysis.Idle -> Unit
-        Analysis.Loading -> Column(
+        is Analysis.Loading -> Column(
             Modifier
                 .fillMaxWidth()
-                .padding(vertical = 36.dp),
+                .padding(vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             CircularProgressIndicator(color = BrandLight)
             Spacer(Modifier.height(12.dp))
-            Text("بيجيب التفاصيل…", color = Muted)
+            Text(state.stage, color = Muted)
+            Spacer(Modifier.height(20.dp))
+            Text("مش عايز تستنى؟ ابدأ على طول:", color = Muted, fontSize = 13.sp)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("فيديو", false) { onQuick(Kind.VIDEO) }
+                Pill("صوت", false) { onQuick(Kind.AUDIO) }
+            }
         }
         is Analysis.Failed -> Column(
             Modifier
@@ -315,7 +328,10 @@ fun AnalysisView(state: Analysis, onRetry: () -> Unit, onDownload: (Job) -> Unit
             }
             Spacer(Modifier.height(6.dp))
             Text(state.msg, color = Muted, fontSize = 14.sp)
-            TextButton(onClick = onRetry) { Text("جرّب تاني", color = BrandLight) }
+            Row {
+                TextButton(onClick = onRetry) { Text("جرّب تاني", color = BrandLight) }
+                state.detail?.let { CopyDetail(it) }
+            }
         }
         is Analysis.Ready -> PickerContent(state.info, onDownload)
     }
@@ -328,13 +344,13 @@ fun rememberAnalysis(url: String?, nonce: Int): Analysis {
     var state by remember { mutableStateOf<Analysis>(Analysis.Idle) }
     LaunchedEffect(url, nonce) {
         if (url == null) { state = Analysis.Idle; return@LaunchedEffect }
-        state = Analysis.Loading
+        state = Analysis.Loading()
         state = try {
-            Analysis.Ready(Engine.analyze(ctx.applicationContext, url))
+            Analysis.Ready(Engine.analyze(ctx.applicationContext, url) { state = Analysis.Loading(it) })
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Throwable) {
-            Analysis.Failed(e.message ?: "خطأ غير معروف")
+            Analysis.Failed(e.message ?: "خطأ غير معروف", (e as? GrabException)?.detail)
         }
     }
     return state
@@ -347,4 +363,24 @@ fun <T> Choices(items: List<T>, item: @Composable (T) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) { items.forEach { item(it) } }
+}
+
+/** Copies the raw reason of a failure, so it can be sent to whoever fixes the app. */
+@Composable
+fun CopyDetail(detail: String) {
+    val clipboard = LocalClipboardManager.current
+    val ctx = LocalContext.current
+    TextButton({
+        clipboard.setText(AnnotatedString(detail))
+        android.widget.Toast.makeText(ctx, "اتنسخت", android.widget.Toast.LENGTH_SHORT).show()
+    }) { Text("انسخ تفاصيل المشكلة", color = Muted) }
+}
+
+/** A download that starts right away, before we know anything about the link. */
+fun quickJob(ctx: android.content.Context, url: String, kind: Kind): Job {
+    val prefs = Prefs(ctx)
+    return Job(
+        id = Downloads.newId(), url = url, title = "من ${Engine.siteOf(url)}", thumb = null, kind = kind,
+        height = prefs.defaultHeight, audioFormat = prefs.audioFormat, quick = true,
+    )
 }

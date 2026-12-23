@@ -28,7 +28,15 @@ data class MediaInfo(
     val images: List<ImageItem>,
     val itemCount: Int,
     val thumbHeaders: Map<String, String>,
+    /** Saved analysis: the download starts from it instead of asking the site again. */
+    val infoPath: String? = null,
+    /** Which way of reaching the site worked (index in Engine.strategies). */
+    val strategy: Int = 0,
+    val isPlaylist: Boolean = false,
 )
+
+/** What a running download is doing right now. */
+data class Tick(val percent: Float, val eta: Long = 0, val speed: Long = 0, val stage: String? = null)
 
 data class Job(
     val id: String,
@@ -45,6 +53,15 @@ data class Job(
     val error: String? = null,
     val savedUris: List<String> = emptyList(),
     val created: Long = System.currentTimeMillis(),
+    val infoPath: String? = null,
+    val strategy: Int = 0,
+    /** Started before the link was analyzed: title, cover and (if needed) type are filled in later. */
+    val quick: Boolean = false,
+    val stage: String? = null,
+    val speed: Long = 0,
+    val detail: String? = null,
+    /** How many times this job was started; stops endless resuming. */
+    val tries: Int = 0,
 ) {
     fun label(): String = when (kind) {
         Kind.VIDEO -> if (height > 0) "فيديو ${height}p" else "فيديو أعلى جودة"
@@ -57,8 +74,10 @@ data class Job(
         put("kind", kind.name); put("height", height); put("audioFormat", audioFormat)
         put("status", status.name); put("error", error ?: "")
         put("saved", JSONArray(savedUris)); put("created", created)
+        put("infoPath", infoPath ?: ""); put("strategy", strategy); put("quick", quick)
+        put("detail", detail ?: ""); put("tries", tries)
         put("images", JSONArray().apply {
-            images.forEach { put(JSONObject().put("url", it.url).put("ext", it.ext)) }
+            images.forEach { put(JSONObject().put("url", it.url).put("ext", it.ext).put("headers", JSONObject(it.headers))) }
         })
     }
 
@@ -75,12 +94,20 @@ data class Job(
                 height = o.optInt("height"),
                 audioFormat = o.optString("audioFormat", "mp3"),
                 images = if (imgs == null) emptyList() else (0 until imgs.length()).map {
-                    val i = imgs.getJSONObject(it); ImageItem(i.optString("url"), i.optString("ext"))
+                    val i = imgs.getJSONObject(it)
+                    val h = i.optJSONObject("headers")
+                    ImageItem(i.optString("url"), i.optString("ext"),
+                        h?.keys()?.asSequence()?.associateWith { k -> h.optString(k) } ?: emptyMap())
                 },
                 status = Status.valueOf(o.optString("status", "DONE")),
                 error = o.optString("error").ifBlank { null },
                 savedUris = if (saved == null) emptyList() else (0 until saved.length()).map { saved.getString(it) },
                 created = o.optLong("created"),
+                infoPath = o.optString("infoPath").ifBlank { null },
+                strategy = o.optInt("strategy"),
+                quick = o.optBoolean("quick"),
+                detail = o.optString("detail").ifBlank { null },
+                tries = o.optInt("tries"),
             )
         }
     }

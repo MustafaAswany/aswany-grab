@@ -28,7 +28,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +57,11 @@ class ShareActivity : ComponentActivity() {
         }
         val prefs = Prefs(this)
         val quick = prefs.shareAction
+        if (quick != "ask") {
+            // "Download right away": the download finds the details itself, so there's nothing to wait for here
+            quickStart(url, if (quick == "audio") Kind.AUDIO else Kind.VIDEO)
+            return
+        }
 
         setContent {
             GrabTheme {
@@ -69,19 +73,6 @@ class ShareActivity : ComponentActivity() {
                     Downloads.enqueue(applicationContext, job)
                     Toast.makeText(applicationContext, "بدأ التحميل: ${job.label()}", Toast.LENGTH_SHORT).show()
                     finish()
-                }
-
-                LaunchedEffect(analysis) {
-                    val a = analysis
-                    if (quick != "ask" && a is Analysis.Ready) {
-                        val info = a.info
-                        val base = Job(Downloads.newId(), info.url, info.title, info.thumbnail, Kind.VIDEO)
-                        when {
-                            quick == "audio" && info.hasAudio -> start(base.copy(kind = Kind.AUDIO, audioFormat = prefs.audioFormat))
-                            quick == "video" && info.hasVideo -> start(base.copy(height = prefs.defaultHeight))
-                            !info.hasVideo && info.images.isNotEmpty() -> start(base.copy(kind = Kind.IMAGE, images = info.images))
-                        }
-                    }
                 }
 
                 ModalBottomSheet(
@@ -115,13 +106,19 @@ class ShareActivity : ComponentActivity() {
                                 contentAlignment = Alignment.Center,
                             ) { Icon(Icons.Rounded.Download, null, tint = Color.White, modifier = Modifier.size(16.dp)) }
                             Spacer(Modifier.width(8.dp))
-                            Text("Aswany Grab", fontWeight = FontWeight.Black, fontSize = 18.sp)
+                            Text("Aswany Downloader", fontWeight = FontWeight.Black, fontSize = 18.sp)
                         }
-                        AnalysisView(analysis, onRetry = { nonce++ }) { start(it) }
+                        AnalysisView(analysis, onRetry = { nonce++ }, onQuick = { quickStart(url, it) }) { start(it) }
                         Spacer(Modifier.height(8.dp))
                     }
                 }
             }
         }
+    }
+
+    private fun quickStart(url: String, kind: Kind) {
+        Downloads.enqueue(applicationContext, quickJob(this, url, kind))
+        Toast.makeText(applicationContext, "بدأ التحميل، تابعه من الإشعارات", Toast.LENGTH_SHORT).show()
+        finish()
     }
 }

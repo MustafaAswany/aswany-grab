@@ -24,6 +24,9 @@ jobs:
         with:
           gradle-version: '8.14.3'
 
+      - name: Bundle the latest engine
+        run: bash scripts/fetch-engine.sh
+
       - name: Version
         id: ver
         env:
@@ -57,13 +60,13 @@ jobs:
           mkdir -p out
           for f in app/build/outputs/apk/release/*.apk; do
             abi=$(basename "$f" | sed -E 's/app-(.*)-release\.apk/\1/')
-            cp "$f" "out/AswanyGrab-${{ steps.ver.outputs.name }}-${abi}.apk"
+            cp "$f" "out/AswanyDownloader-${{ steps.ver.outputs.name }}-${abi}.apk"
           done
           ls -la out
 
       - uses: actions/upload-artifact@v4
         with:
-          name: AswanyGrab-${{ steps.ver.outputs.name }}
+          name: AswanyDownloader-${{ steps.ver.outputs.name }}
           path: out/*.apk
 
       - name: Release
@@ -71,10 +74,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.name }}
-          name: Aswany Grab ${{ steps.ver.outputs.name }}
+          name: Aswany Downloader ${{ steps.ver.outputs.name }}
           target_commitish: ${{ github.sha }}
           files: out/*.apk
           body: |
-            Aswany Grab ${{ steps.ver.outputs.name }}
+            Aswany Downloader ${{ steps.ver.outputs.name }}
             أغلب الموبايلات: نزّل ملف arm64-v8a. الموبايلات القديمة جدًا: armeabi-v7a.
             التحديث بيتثبت فوق القديم، وتحميلاتك وإعداداتك بتفضل زي ما هي.

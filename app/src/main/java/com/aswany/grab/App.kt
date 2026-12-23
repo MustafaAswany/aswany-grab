@@ -22,7 +22,7 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        DownloadService.createChannels(this)
+        Notices.createChannels(this)
         Downloads.load(this)
         scope.launch {
             Engine.init(this@App)
@@ -49,29 +49,33 @@ object AppUpdater {
     }
 
     suspend fun check(ctx: Context): Update? = withContext(Dispatchers.IO) {
-        val c = URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpURLConnection
-        c.connectTimeout = 15000; c.readTimeout = 15000
-        c.setRequestProperty("Accept", "application/vnd.github+json")
-        if (c.responseCode != 200) return@withContext null
-        val json = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+        // The redirect tells the version without GitHub's API, whose limit is shared by everyone on the same mobile network
+        val tag = EngineFiles.latestTag(REPO) ?: return@withContext null
         Prefs(ctx).lastAppUpdateCheck = System.currentTimeMillis()
-        val tag = json.optString("tag_name")
         if (!newer(tag, BuildConfig.VERSION_NAME)) return@withContext null
-        val assets = json.optJSONArray("assets") ?: return@withContext null
-        val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
-        var url: String? = null
-        for (i in 0 until assets.length()) {
-            val a = assets.getJSONObject(i)
-            val name = a.optString("name")
-            if (name.endsWith(".apk") && name.contains(abi)) url = a.optString("browser_download_url")
+        val version = tag.trimStart('v')
+        val abi = Build.SUPPORTED_ABIS.firstOrNull { it in setOf("arm64-v8a", "armeabi-v7a", "x86_64") } ?: "arm64-v8a"
+        var url = "https://github.com/$REPO/releases/download/$tag/AswanyDownloader-$version-$abi.apk"
+        var notes = ""
+        runCatching {
+            val c = URL("https://api.github.com/repos/$REPO/releases/tags/$tag").openConnection() as HttpURLConnection
+            c.connectTimeout = 10000; c.readTimeout = 10000
+            val json = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+            notes = json.optString("body")
+            val assets = json.getJSONArray("assets")
+            for (i in 0 until assets.length()) {
+                val a = assets.getJSONObject(i)
+                val name = a.optString("name")
+                if (name.endsWith(".apk") && name.contains(abi)) url = a.getString("browser_download_url")
+            }
         }
-        Update(tag.trimStart('v'), url ?: RELEASES_PAGE, json.optString("body"))
+        Update(version, url, notes)
     }
 
     /** Downloads the update APK inside the app, reporting 0..1 progress. */
     suspend fun download(ctx: Context, u: Update, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
         val dir = File(ctx.cacheDir, "updates").apply { deleteRecursively(); mkdirs() }
-        val file = File(dir, "AswanyGrab-${u.version}.apk")
+        val file = File(dir, "AswanyDownloader-${u.version}.apk")
         val c = URL(u.apkUrl).openConnection() as HttpURLConnection
         c.instanceFollowRedirects = true
         c.connectTimeout = 20000; c.readTimeout = 30000

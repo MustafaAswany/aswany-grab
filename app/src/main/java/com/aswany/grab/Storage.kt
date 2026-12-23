@@ -29,6 +29,25 @@ object Cookies {
 
     fun file(ctx: Context) = File(ctx.filesDir, "cookies.txt")
 
+    private val siteDomains = mapOf(
+        "Instagram" to listOf("instagram.com"), "Facebook" to listOf("facebook.com"),
+        "YouTube" to listOf("youtube.com", "google.com"), "Pinterest" to listOf("pinterest.com"),
+        "TikTok" to listOf("tiktok.com"), "X" to listOf("x.com", "twitter.com"),
+    )
+
+    /**
+     * A private copy with only this site's cookies. yt-dlp rewrites the file when it exits, so two downloads
+     * sharing one file could corrupt the login. Null when the user isn't logged in to [site].
+     */
+    fun copyFor(ctx: Context, site: String, id: String): File? {
+        val domains = siteDomains[site] ?: return null
+        if (site !in loggedInSites(ctx)) return null
+        val lines = file(ctx).readLines().filter { l -> domains.any { l.startsWith(".$it\t") } }
+        return File(ctx.cacheDir, "ck-$id.txt").apply {
+            writeText("# Netscape HTTP Cookie File\n" + lines.joinToString("\n") + "\n")
+        }
+    }
+
     fun export(ctx: Context): Int {
         val cm = CookieManager.getInstance()
         cm.flush()
@@ -74,7 +93,7 @@ object Cookies {
 
 /** Moves finished files into the phone's gallery / music folders. */
 object Saver {
-    const val FOLDER = "Aswany Grab"
+    const val FOLDER = "Aswany Downloader"
 
     fun mimeOf(f: File): String {
         val ext = f.extension.lowercase()
