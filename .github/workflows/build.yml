@@ -77,7 +77,4 @@ jobs:
           name: Aswany Downloader ${{ steps.ver.outputs.name }}
           target_commitish: ${{ github.sha }}
           files: out/*.apk
-          body: |
-            Aswany Downloader ${{ steps.ver.outputs.name }}
-            أغلب الموبايلات: نزّل ملف arm64-v8a. الموبايلات القديمة جدًا: armeabi-v7a.
-            التحديث بيتثبت فوق القديم، وتحميلاتك وإعداداتك بتفضل زي ما هي.
+          body_path: RELEASE_NOTES.md
