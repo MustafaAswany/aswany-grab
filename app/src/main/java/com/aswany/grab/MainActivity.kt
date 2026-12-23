@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -95,7 +96,8 @@ class MainActivity : ComponentActivity() {
     private var incomingUrl by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        // The app is always dark, so the status bar icons must be light even when the phone is in light mode
+        enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         super.onCreate(savedInstanceState)
         handle(intent)
         setContent {
@@ -429,7 +431,7 @@ fun JobCard(job: Job) {
                         if (job.speed > 0) formatSize(job.speed) + "/s" else null,
                         if (job.eta > 0) "فاضل ${formatDuration(job.eta.toInt())}" else null,
                     ).joinToString(" · ")
-                    Status.DONE -> "اتحفظ في الاستوديو / الموسيقى"
+                    Status.DONE -> if (job.kind == Kind.AUDIO) "في الموسيقى" else "في الاستوديو"
                     Status.FAILED -> "فشل"
                     Status.CANCELED -> "اتلغى"
                 }

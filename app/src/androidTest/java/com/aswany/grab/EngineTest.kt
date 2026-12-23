@@ -47,6 +47,23 @@ class EngineTest {
         log("DONE sites")
     }
 
+    /** Where the time goes on YouTube: every engine line with its time. */
+    @Test
+    fun youtubeTimeline() = runBlocking {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+        Engine.init(ctx)
+        for (args in listOf("youtube:player_client=visionos;skip=translated_subs", "youtube:skip=translated_subs", "youtube:skip=translated_subs")) {
+            val t = System.currentTimeMillis()
+            val req = com.yausername.youtubedl_android.YoutubeDLRequest("https://www.youtube.com/watch?v=aqz-KE-bpKQ")
+                .addOption("-v").addOption("--simulate").addOption("--extractor-args", args)
+                .addOption("--cache-dir", File(ctx.filesDir, "engine-cache").absolutePath).addOption("--extractor-retries", "1")
+            runCatching {
+                com.yausername.youtubedl_android.YoutubeDL.getInstance().execute(req, "tl$t", true) { _, _, l -> if (l.isNotBlank()) log("TL ${System.currentTimeMillis() - t} ${l.take(260)}") }
+            }
+            log("TL ${System.currentTimeMillis() - t} END $args")
+        }
+    }
+
     private fun waitFor(id: String, ms: Long, ok: (Job?) -> Boolean): Job? {
         val end = System.currentTimeMillis() + ms
         while (System.currentTimeMillis() < end && !ok(Downloads.get(id))) Thread.sleep(200)
