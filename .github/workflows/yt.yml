@@ -1,0 +1,33 @@
+name: yt clients
+on:
+  push:
+    branches: ['ci-yt']
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel, windows-latest, ubuntu-latest, ubuntu-22.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.12'}
+      - shell: bash
+        run: |
+          pip install -q -U "yt-dlp[default]"
+          for v in aqz-KE-bpKQ jNQXAC9IVRw; do
+            for c in "youtube:player_client=visionos;skip=translated_subs" "youtube:skip=translated_subs"; do
+              s=$(date +%s)
+              yt-dlp --js-runtimes node --no-warnings --extractor-args "$c" -J "https://www.youtube.com/watch?v=$v" > o.json 2> err.txt || true
+              e=$(date +%s)
+              python -c "
+          import json,sys
+          try:
+            d=json.load(open('o.json',encoding='utf-8')); f=d['formats']
+            print('YTRES',sys.argv[1:],'heights',sorted({x.get('height') for x in f if x.get('height') and x.get('vcodec')!='none'}),'protos',sorted({x['protocol'] for x in f}),'audio',[x['format_id'] for x in f if x.get('vcodec')=='none' and x.get('acodec') not in (None,'none')])
+          except Exception as ex: print('YTRES',sys.argv[1:],'FAIL',open('err.txt',encoding='utf-8',errors='replace').read()[:200])
+          " "$v" "$c" "$((e-s))s"
+            done
+          done
+          yt-dlp --js-runtimes node --extractor-args "youtube:player_client=visionos" -f "bv*+ba/b" -S "res:720,vcodec:h264,ext:mp4:m4a" "https://www.youtube.com/watch?v=jNQXAC9IVRw" -o yt.mp4 2>&1 | tail -4 | sed 's/^/YTRES dl /' || true
