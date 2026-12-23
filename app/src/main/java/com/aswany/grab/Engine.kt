@@ -176,7 +176,6 @@ object Engine {
     private fun YoutubeDLRequest.common(ctx: Context, s: Strategy, site: String, id: String): File? {
         // The cache keeps YouTube's solved player code; without it every request starts from zero
         addOption("--cache-dir", File(ctx.filesDir, "engine-cache").absolutePath)
-        addOption("--no-warnings")
         addOption("--socket-timeout", "15")
         s.extractorArgs?.let { addOption("--extractor-args", it) }
         val ck = if (s.cookies) Cookies.copyFor(ctx, site, id) else null
@@ -441,7 +440,9 @@ object Engine {
     // ---------------------------------------------------------------- errors
 
     fun kindOf(raw: String?): ErrorKind {
-        val m = (raw ?: "").lowercase()
+        // Warnings are there for the "copy details" text; only the errors decide what went wrong
+        val errors = raw.orEmpty().lines().filter { it.trimStart().startsWith("ERROR") }
+        val m = (if (errors.isEmpty()) raw.orEmpty() else errors.joinToString("\n")).lowercase()
         fun has(vararg w: String) = w.any { it in m }
         return when {
             has("no space left", "enospc") -> ErrorKind.SPACE
@@ -479,7 +480,8 @@ object Engine {
             ErrorKind.SPACE -> "مفيش مساحة كفاية على الموبايل."
             ErrorKind.OTHER -> "معرفتش أجيب المحتوى ده من $site، مع إني جرّبت كل الطرق وآخر إصدار من المحرك."
         }
-        val detail = "Aswany Downloader ${BuildConfig.VERSION_NAME} · engine ${version(ctx)}\n$url\n${line.take(700)}"
+        val detail = "Aswany Downloader ${BuildConfig.VERSION_NAME} · engine ${version(ctx)}\n$url\n${line.take(700)}" +
+            raw.lines().firstOrNull { "The info failed to download" in it }?.let { "\n" + it.take(400) }.orEmpty()
         return GrabException(msg, detail, kind)
     }
 
