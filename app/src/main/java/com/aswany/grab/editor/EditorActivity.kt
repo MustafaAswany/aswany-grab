@@ -13,7 +13,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -228,7 +227,7 @@ fun EditorScreen(ed: Editor, onClose: () -> Unit) {
             val panel = ed.panel
             var last by remember { mutableStateOf(Panel.SPEED) }
             if (panel != null) last = panel
-            AnimatedVisibility(panel != null, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it }, exit = slideOutVertically { it }) {
+            androidx.compose.animation.AnimatedVisibility(panel != null, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it }, exit = slideOutVertically { it }) {
                 ToolPanel(ed, panel ?: last)
             }
         }
