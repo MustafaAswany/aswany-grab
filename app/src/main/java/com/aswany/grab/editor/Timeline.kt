@@ -56,6 +56,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
@@ -104,7 +105,7 @@ private fun bars(p: Project): List<Bar> {
     }
     val low = ArrayList<Long>()
     p.music.sortedBy { it.startMs }.forEach {
-        out += Bar(Sel(Kind.MUSIC, it.id), place(low, top.size, it.startMs, it.endMs), it.startMs, it.endMs, "♪ " + it.name, SongLane)
+        out += Bar(Sel(Kind.MUSIC, it.id), place(low, top.size, it.startMs, it.endMs), it.startMs, it.endMs, it.name, SongLane)
     }
     return out
 }
@@ -460,7 +461,7 @@ private fun DrawScope.draw(ed: Editor, bars: List<Bar>, text: TextMeasurer) {
     val step = (LANE_H + LANE_GAP).toPx()
     clipRect(top = laneTop - 3.dp.toPx()) {
         if (bars.isEmpty()) {
-            val m = text.measure("ضيف صورة أو نص أو أغنية من تحت", TextStyle(color = Muted.copy(alpha = .7f), fontSize = 12.sp))
+            val m = text.measure("دوس على الفيديو وشد طرفه عشان تقصّره\nوضيف صورة أو نص أو أغنية من تحت", TextStyle(color = Muted.copy(alpha = .8f), fontSize = 12.sp, lineHeight = 19.sp, textAlign = TextAlign.Center))
             drawText(m, topLeft = Offset((size.width - m.size.width) / 2, laneTop + 10.dp.toPx()))
         }
         for (b in bars) {

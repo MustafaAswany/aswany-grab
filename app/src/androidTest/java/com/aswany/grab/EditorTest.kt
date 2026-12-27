@@ -88,7 +88,13 @@ class EditorTest {
     @Test
     fun plainFullHd() {
         val a = Media.clip(ctx, "plain", asset("a.mp4"))
-        export(Project(id = "plain", clips = listOf(a, a.copy(id = "x", volume = 0f, scale = 1.4f, dx = .1f, flip = true))), 1080)
+        val p = Project(id = "plain", clips = listOf(a.copy(outMs = 3000), a.copy(id = "x", volume = 0f, scale = 1.4f, dx = .1f, flip = true, speed = 1.5f), a.copy(id = "y", speed = 2f, volume = .5f)))
+        val r = MediaMetadataRetriever().apply { setDataSource(ctx, Uri.parse(export(p, 1080))) }
+        val ms = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
+        val frames = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)
+        log("PLAIN ${ms}ms of ${p.lenMs}, frames=$frames")
+        assertTrue("length $ms", kotlin.math.abs(ms - p.lenMs) < 250)
+        assertTrue("frames $frames", frames!!.toInt() > 420)
     }
 
     @Test

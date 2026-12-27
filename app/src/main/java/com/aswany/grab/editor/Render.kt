@@ -31,6 +31,7 @@ import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbMatrix
 import androidx.media3.effect.ScaleAndRotateTransformation
+import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.effect.TextureOverlay
 import androidx.media3.transformer.Composition
@@ -283,6 +284,9 @@ object Composer {
 
     private fun clip(c: Clip, p: Project, w: Int, h: Int): EditedMediaItem {
         val video = ArrayList<Effect>()
+        val silent = c.image || !c.hasAudio || p.muted || c.volume == 0f
+        // The usual speed change waits for the sound to lead the picture, so a clip without sound would never show
+        if (silent && !c.image && c.speed != 1f) video += SpeedChangeEffect(c.speed)
         if (!c.look.isPlain) video += LookEffect(c.look)
         if (c.rot != 0 || c.flip) video += ScaleAndRotateTransformation.Builder()
             .setScale(if (c.flip) -1f else 1f, 1f).setRotationDegrees(-c.rot.toFloat()).build()
@@ -291,11 +295,11 @@ object Composer {
             val m = Matrix().apply { setScale(c.scale, c.scale); postTranslate(c.dx * 2, -c.dy * 2) }
             video += MatrixTransformation { m }
         }
-        val audio = if (c.volume == 1f) emptyList<AudioProcessor>() else listOf(GainProcessor { c.volume })
+        val audio = if (silent || c.volume == 1f) emptyList<AudioProcessor>() else listOf(GainProcessor { c.volume })
         val b = EditedMediaItem.Builder(source(c)).setEffects(Effects(audio, video))
-            .setRemoveAudio(c.image || !c.hasAudio || p.muted || c.volume == 0f)
+            .setRemoveAudio(silent)
         if (c.image) b.setFrameRate(30)
-        else if (c.speed != 1f) b.setSpeed(SteadySpeed(c.speed))
+        else if (!silent && c.speed != 1f) b.setSpeed(SteadySpeed(c.speed))
         return b.build()
     }
 

@@ -31,17 +31,25 @@ shot('open')
 tap('شغّل', 2.5); shot('playing'); tap('وقّف')
 add = find('ضيف فيديو أو صورة')          # its height is the height of the clips in the timeline
 row = add[1] if add else h * 3 // 4
-sh(f'input swipe {w*3//4} {row+60*w//400} {w//4} {row+60*w//400} 600'); time.sleep(2); shot('scrubbed')
+D = 420 / 160
+def drag(x1, y1, x2, y2, ms=700): sh(f'input swipe {int(x1)} {int(y1)} {int(x2)} {int(y2)} {ms}'); time.sleep(1.5)
+empty = row + int(170 * D / 2.6)
+drag(w * .8, row + 60 * D, w * .1, row + 60 * D); shot('scrubbed')
 sh(f'input tap {w//2+60} {row}'); time.sleep(1.2); shot('clip-selected')
-tap('فلاتر'); shot('filters'); tap('سينما'); tap('تمام')
+tap('فلاتر'); shot('filters'); tap('سينما'); tap('تمام'); shot('filtered')
 tap('قص'); shot('split')
-sh(f'input tap {w//2+60} {row}'); time.sleep(1)
 tap('ارجع للأدوات')
-tap('نص', 2.5); sh('input text Hello'); time.sleep(1.5); shot('text'); tap('رقعة'); 
-sh('input keyevent 4'); time.sleep(1); shot('text-font'); tap('تمام'); shot('text-done')
+tap('نص', 2.5); sh('input text Hello'); time.sleep(1.5); shot('text')
+sh('input keyevent 4'); time.sleep(1); tap('تشانجا'); shot('text-font'); tap('تمام'); shot('text-done')
+drag(w / 2, h * .25, w * .62, h * .16); shot('text-moved')
+tap('حركة'); shot('motion'); tap('تمام')
 tap('ارجع للأدوات'); tap('أغنية'); shot('audio'); tap('تمام')
-tap('المقاس'); tap('1:1'); shot('square'); tap('تمام')
+tap('المقاس'); tap('مربع'); shot('square'); tap('تمام')
 tap('ارجع خطوة'); shot('undo')
+drag(w * .1, row + 60 * D, w * .9, row + 60 * D); drag(w * .1, row + 60 * D, w * .9, row + 60 * D); shot('start')
+sh(f'input tap {w//2+100} {row}'); time.sleep(1); shot('first-selected')
+sh(f'input motionevent DOWN {w//2-20} {row}'); [sh(f'input motionevent MOVE {w//2-20+k*20} {row}') for k in range(1, 9)]; time.sleep(1); shot('trimming')
+sh(f'input motionevent UP {w//2+140} {row}'); time.sleep(1.5); shot('trimmed')
 tap('تصدير'); shot('export-panel'); tap('صدّر الفيديو', 2); shot('exporting')
 for _ in range(60):
     if find('الفيديو جاهز') or find('التصدير ماكملش'): break

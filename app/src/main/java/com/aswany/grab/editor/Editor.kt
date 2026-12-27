@@ -192,12 +192,18 @@ class Editor(val ctx: Context, private val scope: CoroutineScope, start: Project
         if (bad > 0) say(if (bad == 1) "فيه ملف ماقدرتش أفتحه" else "فيه $bad ملفات ماقدرتش أفتحها")
     }
 
-    private fun now(): Long = min(preview.position, max(0, project.lenMs - 300))
+    /** Where something new starts: at the line, or a little earlier when the line is already at the end. */
+    private fun place(len: Long): Long {
+        val t = preview.position
+        if (project.lenMs - t >= 500) return t
+        return max(0, project.lenMs - len).also { preview.seek(it) }
+    }
+
     private fun until(start: Long, len: Long) = min(start + len, max(project.lenMs, start + 300))
 
     fun addPicture(uri: Uri) = loading("بيجهّز الصورة…") {
         val f = withContext(Dispatchers.IO) { Media.picture(ctx, project.id, uri, 1600) }
-        val at = now()
+        val at = place(4000)
         val o = Overlay(path = f.path, startMs = at, endMs = until(at, 4000))
         change(project.copy(overlays = project.overlays + o))
         sel = Sel(Kind.OVERLAY, o.id)
@@ -205,7 +211,7 @@ class Editor(val ctx: Context, private val scope: CoroutineScope, start: Project
 
     fun addText() {
         preview.pause()
-        val at = now()
+        val at = place(3000)
         val o = Overlay(text = "", startMs = at, endMs = until(at, 3000), cy = .5f)
         change(project.copy(overlays = project.overlays + o))
         sel = Sel(Kind.OVERLAY, o.id)
@@ -213,7 +219,7 @@ class Editor(val ctx: Context, private val scope: CoroutineScope, start: Project
     }
 
     fun addMusic(uri: Uri, name: String?) = loading("بيجهّز الصوت…") {
-        val at = now()
+        val at = place(project.lenMs)
         val m = withContext(Dispatchers.IO) { Media.music(ctx, project.id, uri, name, at, project.lenMs - at) }
         change(project.copy(music = project.music + m))
         panel = null
