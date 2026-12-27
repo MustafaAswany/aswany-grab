@@ -220,7 +220,7 @@ fun EditorScreen(ed: Editor, onClose: () -> Unit) {
             ) { Text("تصدير", fontWeight = FontWeight.Bold, fontSize = 14.sp) }
             Spacer(Modifier.width(6.dp))
         }
-        Stage(ed, Modifier.fillMaxWidth().weight(1f).padding(horizontal = 10.dp, vertical = 4.dp))
+        Stage(ed, frame = !typing, Modifier.fillMaxWidth().weight(1f).padding(horizontal = 10.dp, vertical = 4.dp))
 
         Box(Modifier.fillMaxWidth().imePadding()) {
             // While typing, the keyboard and the text box leave room for the picture only if the timeline steps aside

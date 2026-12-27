@@ -73,7 +73,7 @@ private enum class Corner { DELETE, EDIT, COPY, RESIZE }
 
 /** The picture area: what the exported video will look like, plus the fingers that arrange it. */
 @Composable
-fun Stage(ed: Editor, modifier: Modifier = Modifier) {
+fun Stage(ed: Editor, frame: Boolean, modifier: Modifier = Modifier) {
     val haptic = LocalHapticFeedback.current
     var guideX by remember { mutableStateOf(false) }
     var guideY by remember { mutableStateOf(false) }
@@ -99,7 +99,7 @@ fun Stage(ed: Editor, modifier: Modifier = Modifier) {
             // The frame is drawn outside the canvas so its corners can be reached at the edges
             val o = ed.overlay
             val size = o?.let { ed.artSize[it.id] }
-            if (o != null && size != null && ed.preview.position in o.startMs until o.endMs) Frame(o, size, cw, ch)
+            if (frame && o != null && size != null && ed.preview.position in o.startMs until o.endMs) Frame(o, size, cw, ch)
 
             Box(
                 Modifier.fillMaxSize().pointerInput(ed, cw, ch) {

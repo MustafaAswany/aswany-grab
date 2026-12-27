@@ -7,7 +7,7 @@ mkdir -p shots
 adb logcat -G 16M; adb logcat -c
 shot() { adb exec-out screencap -p > "shots/$1.png"; }
 
-OLD=${OLD_APK:-https://github.com/MustafaAswany/aswany-grab/releases/download/v1.1.0/AswanyGrab-1.1.0-x86_64.apk}
+OLD=${OLD_APK:-https://github.com/MustafaAswany/aswany-grab/releases/download/v1.2.0/AswanyDownloader-1.2.0-x86_64.apk}
 curl -fsSL -o old.apk "$OLD" && adb install -g old.apk && adb shell am start -W -n $P/.MainActivity && sleep 45
 adb install -r -g app/build/outputs/apk/debug/app-x86_64-debug.apk
 adb install -r -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
