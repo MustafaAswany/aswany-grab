@@ -4,7 +4,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val appVersionName = (project.findProperty("appVersionName") as String?) ?: "1.2.0"
+val appVersionName = (project.findProperty("appVersionName") as String?) ?: "1.3.0"
 val appVersionCode = ((project.findProperty("appVersionCode") as String?) ?: "1").toInt()
 
 android {
@@ -82,6 +82,13 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
+
+    // Video editor
+    val media3 = "1.9.4"
+    implementation("androidx.media3:media3-exoplayer:$media3")
+    implementation("androidx.media3:media3-transformer:$media3")
+    implementation("androidx.media3:media3-effect:$media3")
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
 
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

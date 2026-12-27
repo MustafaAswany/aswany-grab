@@ -26,7 +26,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Build
-        run: gradle --no-daemon -q assembleDebug assembleDebugAndroidTest -PappVersionCode=9000
+        run: gradle --no-daemon -q --console=plain assembleDebug assembleDebugAndroidTest -PappVersionCode=9000
       - name: Run on emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -34,7 +34,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disk-size: 4096M
-          script: bash scripts/emu-test.sh
+          script: bash scripts/${{ contains(github.ref_name, 'editor') && 'emu-editor.sh' || 'emu-test.sh' }}
       - name: Print screenshots
         if: always()
         run: |

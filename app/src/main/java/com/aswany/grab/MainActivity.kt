@@ -36,6 +36,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
@@ -88,6 +89,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
+import com.aswany.grab.editor.EditorActivity
+import com.aswany.grab.editor.EditorTab
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -170,6 +173,7 @@ fun MainScreen(tabRequest: Int, onTabHandled: () -> Unit, incomingUrl: String?, 
                         )
                     }
                 }, label = { Text("التحميلات") }, colors = colors)
+                NavigationBarItem(tab == 3, { tab = 3 }, { Icon(Icons.Rounded.ContentCut, null) }, label = { Text("المحرر") }, colors = colors)
                 NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Rounded.Settings, null) }, label = { Text("الإعدادات") }, colors = colors)
             }
         },
@@ -182,6 +186,7 @@ fun MainScreen(tabRequest: Int, onTabHandled: () -> Unit, incomingUrl: String?, 
             when (tab) {
                 0 -> HomeScreen(incomingUrl, onUrlHandled) { tab = 1 }
                 1 -> DownloadsScreen(jobs)
+                3 -> EditorTab()
                 else -> SettingsScreen()
             }
         }
@@ -440,6 +445,7 @@ fun JobCard(job: Job) {
             when (job.status) {
                 Status.QUEUED, Status.RUNNING -> IconButton({ Downloads.cancel(ctx, job.id) }) { Icon(Icons.Rounded.Close, null, tint = Muted) }
                 Status.DONE -> {
+                    if (job.kind == Kind.VIDEO) IconButton({ EditorActivity.create(ctx, job.savedUris) }) { Icon(Icons.Rounded.ContentCut, "عدّل", tint = BrandLight) }
                     IconButton({ Downloads.share(ctx, job.savedUris) }) { Icon(Icons.Rounded.Share, null, tint = Muted) }
                 }
                 Status.FAILED, Status.CANCELED -> {

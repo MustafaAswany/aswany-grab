@@ -84,6 +84,17 @@ object Downloads {
         start(ctx)
     }
 
+    /** A video made in the editor joins the list, ready to open and share. */
+    fun addMade(ctx: Context, title: String, thumb: String?, height: Int, uri: String) {
+        load(ctx)
+        synchronized(this) {
+            _jobs.value = listOf(
+                Job(newId(), url = "", title = title, thumb = thumb, kind = Kind.VIDEO, height = height, status = Status.DONE, savedUris = listOf(uri), progress = 100f)
+            ) + _jobs.value
+        }
+        persist(ctx)
+    }
+
     /** Continues whatever is still queued, e.g. after the phone closed the app. */
     fun resume(ctx: Context) {
         if (synchronized(this) { running == 0 } && _jobs.value.any { it.status == Status.QUEUED }) start(ctx)
@@ -304,6 +315,7 @@ object Notices {
     private const val CH_PROGRESS = "progress"
     private const val CH_DONE = "done"
     const val ONGOING_ID = 1001
+    const val EXPORT_ID = 1002
 
     fun createChannels(ctx: Context) {
         if (Build.VERSION.SDK_INT < 26) return
@@ -339,6 +351,32 @@ object Notices {
 
     fun notifyProgress(ctx: Context, text: String, progress: Int, indeterminate: Boolean) =
         post(ctx, ONGOING_ID, progress(ctx, text, progress, indeterminate))
+
+    fun export(ctx: Context, name: String, percent: Int): Notification =
+        NotificationCompat.Builder(ctx, CH_PROGRESS)
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle("بيجهّز الفيديو… $percent%")
+            .setContentText(name)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .setProgress(100, percent, percent == 0)
+            .setContentIntent(mainIntent(ctx))
+            .build()
+
+    fun notifyExport(ctx: Context, name: String, percent: Int) = post(ctx, EXPORT_ID, export(ctx, name, percent))
+
+    fun exported(ctx: Context, uri: String) {
+        val u = Uri.parse(uri)
+        val open = Intent(Intent.ACTION_VIEW).setDataAndType(u, "video/mp4")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        post(ctx, uri.hashCode(), NotificationCompat.Builder(ctx, CH_DONE)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("الفيديو جاهز ✓")
+            .setContentText("اتحفظ في الاستوديو")
+            .setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(ctx, uri.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .build())
+    }
 
     fun done(ctx: Context, job: Job, uris: List<String>) {
         val first = Uri.parse(uris.first())
