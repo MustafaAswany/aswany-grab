@@ -24,7 +24,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.OverlaySettings
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
-import androidx.media3.common.audio.SpeedProvider
+import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.OverlayEffect
@@ -264,11 +264,6 @@ private class GainProcessor(private val gain: (Long) -> Float) : BaseAudioProces
     }
 }
 
-private class SteadySpeed(private val s: Float) : SpeedProvider {
-    override fun getSpeed(timeUs: Long) = s
-    override fun getNextSpeedChangeTimeUs(timeUs: Long) = C.TIME_UNSET
-}
-
 // ------------------------------------------------------------------ putting it together
 
 object Composer {
@@ -285,8 +280,10 @@ object Composer {
     private fun clip(c: Clip, p: Project, w: Int, h: Int): EditedMediaItem {
         val video = ArrayList<Effect>()
         val silent = c.image || !c.hasAudio || p.muted || c.volume == 0f
-        // The usual speed change waits for the sound to lead the picture, so a clip without sound would never show
-        if (silent && !c.image && c.speed != 1f) video += SpeedChangeEffect(c.speed)
+        // EditedMediaItem.setSpeed makes the picture wait for the sound and lost whole clips in tests; at a steady
+        // speed the two stay together without that
+        val fast = !c.image && c.speed != 1f
+        if (fast) video += SpeedChangeEffect(c.speed)
         if (!c.look.isPlain) video += LookEffect(c.look)
         if (c.rot != 0 || c.flip) video += ScaleAndRotateTransformation.Builder()
             .setScale(if (c.flip) -1f else 1f, 1f).setRotationDegrees(-c.rot.toFloat()).build()
@@ -295,11 +292,12 @@ object Composer {
             val m = Matrix().apply { setScale(c.scale, c.scale); postTranslate(c.dx * 2, -c.dy * 2) }
             video += MatrixTransformation { m }
         }
-        val audio = if (silent || c.volume == 1f) emptyList<AudioProcessor>() else listOf(GainProcessor { c.volume })
+        val audio = ArrayList<AudioProcessor>()
+        if (!silent && fast) audio += SonicAudioProcessor().apply { setSpeed(c.speed) }
+        if (!silent && c.volume != 1f) audio += GainProcessor { c.volume }
         val b = EditedMediaItem.Builder(source(c)).setEffects(Effects(audio, video))
             .setRemoveAudio(silent)
         if (c.image) b.setFrameRate(30)
-        else if (!silent && c.speed != 1f) b.setSpeed(SteadySpeed(c.speed))
         return b.build()
     }
 

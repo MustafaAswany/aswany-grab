@@ -21,4 +21,7 @@ for k in range(0, len(files), 5):
     show(f'SHOT{k // 5}', sheet(files[k:k + 5], 400))
 frames = sorted(glob.glob('out/frame-*.png'))
 if frames: show('FRAMES', sheet(frames, 300))
-if os.path.exists('out/edited.mp4'): show('MOVIE', open('out/edited.mp4', 'rb').read())
+if os.path.exists('out/edited.mp4'):
+    import hashlib
+    print('MOVIEMD5', hashlib.md5(open('out/edited.mp4', 'rb').read()).hexdigest(), os.path.getsize('out/edited.mp4'))
+    show('MOVIE', open('out/edited.mp4', 'rb').read())

@@ -18,6 +18,9 @@ def nodes():
 def find(label):
     for t, d, a, b, c, e in nodes():
         if label in (t, d): return (int(a) + int(c)) // 2, (int(b) + int(e)) // 2
+def like(start):
+    for t, d, a, b, c, e in nodes():
+        if t.startswith(start) or d.startswith(start): return (int(a) + int(c)) // 2, (int(b) + int(e)) // 2
 def tap(label, wait=1.2):
     p = find(label)
     print('TAP', label, p, flush=True)
@@ -58,3 +61,17 @@ shot('export-done')
 tap('ارجع للتعديل', 3); shot('back')
 sh(f'am start -W -n {P}/.MainActivity --ei tab 3'); time.sleep(3); shot('tab')
 sh(f'am start -W -n {P}/.MainActivity --ei tab 1'); time.sleep(3); shot('downloads')
+
+# From the list of downloads straight into the editor
+tap('عدّل', 5); shot('from-downloads'); sh('input keyevent 4'); time.sleep(2)
+# A new project from the phone's gallery
+sh(f'am start -W -n {P}/.MainActivity --ei tab 3'); time.sleep(2)
+tap('مشروع جديد', 5); shot('picker')
+for start in ('Video taken', 'Video', 'Photo taken'):
+    p = like(start)
+    if p: sh(f'input tap {p[0]} {p[1]}'); time.sleep(1.5); break
+print('PICK', p, [x[:2] for x in nodes()][:30])
+p = like('Add'); print('ADD', p)
+if p: sh(f'input tap {p[0]} {p[1]}'); time.sleep(7)
+shot('new-project')
+tap('أغنية', 2)

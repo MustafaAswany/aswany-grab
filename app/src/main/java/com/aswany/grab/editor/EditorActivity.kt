@@ -21,12 +21,15 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -184,6 +187,7 @@ private fun Waiting(text: String) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EditorScreen(ed: Editor, onClose: () -> Unit) {
     val export by Exporter.state.collectAsState()
@@ -193,6 +197,7 @@ fun EditorScreen(ed: Editor, onClose: () -> Unit) {
     val addClips = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { if (it.isNotEmpty()) ed.addClips(it) }
     val addPicture = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { if (it != null) ed.addPicture(it) }
 
+    val typing = WindowInsets.isImeVisible && ed.panel == Panel.TEXT
     BackHandler {
         when {
             exporting && export is Exporter.State.Running -> onClose() // goes on in the background
@@ -218,7 +223,8 @@ fun EditorScreen(ed: Editor, onClose: () -> Unit) {
         Stage(ed, Modifier.fillMaxWidth().weight(1f).padding(horizontal = 10.dp, vertical = 4.dp))
 
         Box(Modifier.fillMaxWidth().imePadding()) {
-            Column {
+            // While typing, the keyboard and the text box leave room for the picture only if the timeline steps aside
+            if (!typing) Column {
                 Transport(ed)
                 Timeline(ed, onAdd = { addClips.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
                     Modifier.fillMaxWidth().height(186.dp).background(Color(0xFF131316)))
