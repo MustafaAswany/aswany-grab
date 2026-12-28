@@ -183,6 +183,22 @@ def fb_post(page, post_id):
     return main
 
 
+def fb_layout(page, post_id):
+    """How the page is built, for the "copy details" text: names of fields and kinds, never what's in them."""
+    seen, where, posts = 0, {}, []
+    for data in fb_data(page):
+        seen += 1
+        for obj in walk(data):
+            for k, v in obj.items():
+                if post_id and isinstance(v, str) and post_id in v:
+                    key = f'{obj.get("__typename") or "-"}.{k}'
+                    where[key] = where.get(key, 0) + 1
+            if isinstance(obj.get('attachments'), list):
+                kinds = [n.get('__typename') for a in obj['attachments'] if isinstance(a, dict) for n in walk(a, NOT_THE_POST) if n.get('__typename')]
+                posts.append(f'{obj.get("__typename") or "-"}{"!" if post_id and post_id in json.dumps(obj) else ""}:{"+".join(dict.fromkeys(kinds)) or len(obj["attachments"])}')
+    return json.dumps({'blocks': seen, 'number_in': where, 'posts': posts[:12]})
+
+
 def fb_photo_page(ie, pid, set_id=None):
     """A photo's own page has it at full size, and knows which photo comes next: (photo, next id, text, user)."""
     page, _ = fb_open(ie, f'{FB}/photo/?fbid={pid}' + (f'&set={set_id}' if set_id else ''), pid, 'Downloading photo page')
@@ -252,6 +268,8 @@ class _AswanyFacebookIE(FacebookIE, plugin_name='aswany'):
         self.write_debug('post: ' + (json.dumps({
             'photos': len(post['photos']), 'video': post['video'], 'count': post['count'], 'known': post['known'],
             'set': bool(post['set'])}) if post else 'not in the page'))
+
+        self.write_debug('post: ' + fb_layout(page, pid))
 
         videos = None
         if not post or post['video'] or not post['photos']:
