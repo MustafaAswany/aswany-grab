@@ -9,6 +9,7 @@ import android.util.Log
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -101,6 +102,10 @@ class LoginActivity : ComponentActivity() {
                                 CookieManager.getInstance().setAcceptCookie(true)
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                                 webViewClient = object : WebViewClient() {
+                                    /** Some sites try to open their own app from here, which only breaks the page. */
+                                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean =
+                                        request?.url?.scheme?.startsWith("http") != true
+
                                     override fun onPageFinished(view: WebView?, url: String?) {
                                         val now = Cookies.session(name)
                                         if (now != null && now != before) done()
