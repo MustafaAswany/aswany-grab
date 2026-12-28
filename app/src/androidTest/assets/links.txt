@@ -7,7 +7,7 @@ fb photo	https://www.facebook.com/photo/?fbid=10165113568399554&set=t.1000648608
 fb photo.php	https://www.facebook.com/photo.php?fbid=1156625586261770
 fb photo 2	https://www.facebook.com/photo/?fbid=10160743390456729
 fb photos/ path	https://www.facebook.com/Facebook/photos/a.10152716010956729/10152716011076729
-fb post 3 photos	https://www.facebook.com/joho.press.jp/posts/pfbid02mfFRpVkErLQxQ8cpD2f1hwXEVsFzK8kfNBKdK2Jndnx6AkmMQZuXhovwDgwvoDNil
+fb post 40 photos	https://www.facebook.com/joho.press.jp/posts/pfbid02mfFRpVkErLQxQ8cpD2f1hwXEVsFzK8kfNBKdK2Jndnx6AkmMQZuXhovwDgwvoDNil
 fb permalink photos	https://www.facebook.com/permalink.php?story_fbid=pfbid02P6zhg3UN71iAM1kiprstNfZuArXc83n5n1X842kPbsyQU6BdAUacgNsHw3LkmKasl&id=61558212601742
 fb permalink 2	https://www.facebook.com/permalink.php?story_fbid=pfbid034C2PVBhr311C2jo91sBMNwfvcBeLmspzTXLikp37aEqKsdh47mW7ZX8hcS3Ba8Uul&id=61573780995993
 fb album	https://www.facebook.com/media/set/?set=a.10152716010956729&type=3

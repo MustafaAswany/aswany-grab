@@ -7,7 +7,6 @@ loses its pictures. The classes here add the pictures, at full size, for the sit
 Every photo is returned as an item with no formats, media_type "photo", and its address in "thumbnails".
 If a newer engine changes something this file needs, yt-dlp reports it and carries on without the add-on.
 """
-import concurrent.futures
 import json
 import re
 import urllib.parse
@@ -77,185 +76,161 @@ def videos_of(info):
 # ------------------------------------------------------------------ Facebook
 
 FB = 'https://www.facebook.com'
-# Parts of a post that hold other people's pictures
-NOT_THE_POST = ('comment', 'feedback', 'actors', 'owner', 'profile', 'ufi')
+# Parts of a page that hold other people's pictures
+OTHERS = ('comment', 'feedback', 'actors', 'owner', 'profile', 'ufi')
+LOGIN = r'/(?:login|checkpoint)\b'
 
 
 def fb_open(ie, url, pid, note):
-    """The page and where it really is. Raises when Facebook asks for a login instead of showing it."""
+    """A page's data. Raises when Facebook asks for a login instead of showing the page."""
     page, urlh = ie._download_webpage_handle(url, pid, note)
-    if re.match(r'/(?:login|checkpoint)\b', urllib.parse.urlparse(urlh.url).path):
+    if re.match(LOGIN, urllib.parse.urlparse(urlh.url).path):
         raise ExtractorError('login required: Facebook shows this only to logged-in users', expected=True)
-    return page, urlh.url
+    return page, fb_data(page)
 
 
 def fb_data(page):
     """Facebook ships a page's content as JSON inside <script> tags."""
+    found = []
     for raw in re.findall(r'<script type="application/json"[^>]*>({.*?})</script>', page):
         try:
-            yield json.loads(raw)
+            found.append(json.loads(raw))
         except ValueError:
             continue
+    return found
 
 
-def is_photo(node):
-    return 'Photo' in (node.get('__typename'), node.get('__isMedia')) and str(node.get('id') or '').isdigit()
+def kind_of(node):
+    """Photo, Video, the picture of an ad card (its own kinds), or None."""
+    names = (node.get('__typename') or '', node.get('__isMedia') or '')
+    if 'Video' in names:
+        return 'Video'
+    if 'Photo' in names:
+        return 'Photo'
+    return 'Card' if names[0].endswith('AttachmentMedia') else None
+
+
+def pixels(url):
+    """The size Facebook scaled a picture to, when only its address says so: ...stp=dst-jpg_p526x296_..."""
+    hint = re.search(r'[?&]stp=[^&]*?_[ps](\d+)x(\d+)', url)
+    return (int(hint[1]), int(hint[2])) if hint else (0, 0)
 
 
 def fb_image(node):
-    """The largest picture listed for a photo, and the size of the original when it's mentioned."""
-    best, full = None, 0
-    for obj in walk(node, ('story', 'owner', 'comment', 'feedback', 'profile', 'placeholder', 'blur', 'icon')):
+    """The largest copy listed for one picture."""
+    best = None
+    for obj in walk(node, (*OTHERS, 'story', 'placeholder', 'blur', 'icon', 'logo')):
+        url = url_or_none(obj.get('uri'))
+        if not url:
+            continue
         w, h = int_or_none(obj.get('width')) or 0, int_or_none(obj.get('height')) or 0
-        full = max(full, w * h)
-        uri = url_or_none(obj.get('uri'))
-        if uri and (best is None or w * h > best['width'] * best['height']):
-            best = {'url': uri, 'width': w, 'height': h}
-    return best, full
+        # A copy without any size is the original
+        area = w * h or pixels(url)[0] * pixels(url)[1] or 1 << 40
+        if best is None or area > best['area']:
+            best = {'url': url, 'width': w or None, 'height': h or None, 'area': area}
+    return best
 
 
-def fb_photos(node, into):
-    """Collects the photos inside node: {id: {url, width, height, full}}, keeping the larger copy of each."""
-    for obj in walk(node, NOT_THE_POST):
-        if not is_photo(obj):
+def fb_parts(attachments):
+    """What a post is made of, in order: the pictures of an album, the cards of an ad, or a single attachment."""
+    for att in attachments:
+        for holder in walk(att, OTHERS):
+            parts = traverse_obj(holder, ('all_subattachments', 'nodes', {list})) or holder.get('subattachments')
+            if isinstance(parts, list) and parts:
+                yield from parts
+                break
+        else:
+            yield att
+
+
+def fb_media(attachments):
+    """(photos {id: picture}, videos {id: node}) of a post. The larger copy wins when one is listed twice."""
+    photos, videos = {}, {}
+    for number, part in enumerate(fb_parts(attachments), 1):
+        nodes = [(kind_of(n), n) for n in walk(part, OTHERS) if kind_of(n)]
+        clips = [n for kind, n in nodes if kind == 'Video' and n.get('id')]
+        if clips:
+            for n in clips:
+                videos.setdefault(str(n['id']), n)
             continue
-        best, full = fb_image(obj)
-        old = into.get(obj['id'])
-        if old is None:
-            into[obj['id']] = {**(best or {'url': None, 'width': 0, 'height': 0}), 'full': full}
-            continue
-        old['full'] = max(old['full'], full)
-        if best and best['width'] * best['height'] > old['width'] * old['height']:
-            old.update(best)
-    return into
+        real = [n for kind, n in nodes if kind == 'Photo' and n.get('id')]
+        for pid, n in [(str(n['id']), n) for n in real] or [(f'card-{number}', n) for _, n in nodes]:
+            image = fb_image(n)
+            if image and (pid not in photos or image['area'] > photos[pid]['area']):
+                photos[pid] = image
+    return photos, videos
 
 
-def fb_text(node):
-    return traverse_obj(node, ('message', 'text', {str})) or ''
+def fb_first(data, *path):
+    return next((v for block in data for obj in walk(block, ('comment', 'feedback')) if (v := traverse_obj(obj, path))), None)
 
 
-def fb_post(page, post_id):
+def fb_post(data, post_id):
     """
-    Finds the post itself in its page: {photos, video, count, set, text, user}, or None if it isn't there.
-    The page may hold other posts too, so the one whose number is in the link wins, then the first one.
+    The post itself, from its page. The one whose number is in the link wins. Links often carry a code that is
+    different each time, so otherwise it's the first one: the page starts with the post, then what's around it.
     """
     posts = []
-    for data in fb_data(page):
-        for obj in walk(data, NOT_THE_POST):
+    for block in data:
+        for obj in walk(block, OTHERS):
             att = obj.get('attachments')
-            known = str(obj.get('post_id') or '') == post_id or post_id in str(obj.get('wwwURL') or obj.get('url') or '')
-            if not isinstance(att, list) or not (att or known):
+            if not isinstance(att, list):
                 continue
-            nodes = list(walk(att, NOT_THE_POST))
+            photos, videos = fb_media(att)
+            names = [n['__typename'] for n in walk(att, OTHERS) if str(n.get('__typename')).endswith('Renderer')]
             posts.append({
-                'known': known,
-                'photos': fb_photos(att, {}),
-                'video': any(n.get('__typename') == 'Video' or n.get('__isMedia') == 'Video' for n in nodes),
-                'count': max((int_or_none(traverse_obj(n, ('all_subattachments', 'count'))) or 0 for n in nodes), default=0),
-                'set': next((n['mediaset_token'] for n in nodes if isinstance(n.get('mediaset_token'), str)), None),
-                'post_id': str(obj.get('post_id') or ''),
-                'text': fb_text(obj),
-                'user': traverse_obj(obj, ('actors', 0, 'name', {str})),
+                'number': str(obj.get('post_id') or ''), 'photos': photos, 'videos': videos, 'kinds': list(dict.fromkeys(names)),
+                'known': post_id == str(obj.get('post_id')) or any(
+                    post_id in str(obj.get(k)) for k in ('wwwURL', 'permalink_url', 'url')),
+                'count': max((int_or_none(traverse_obj(n, ('all_subattachments', 'count'))) or 0 for n in walk(att, OTHERS)), default=0),
+                'set': next((n['mediaset_token'] for n in walk(att, OTHERS) if isinstance(n.get('mediaset_token'), str)), None),
             })
     if not posts:
         return None
-    main = next((p for p in posts if p['known'] and (p['photos'] or p['video'])), None) \
-        or next((p for p in posts if p['photos'] or p['video']), None) or posts[0]
-    # The same post is described in several places of the page: put the pieces together
-    for p in posts:
-        if p is main or not (set(p['photos']) & set(main['photos']) or p['post_id'] and p['post_id'] == main['post_id']):
-            continue
-        for pid, photo in p['photos'].items():
-            old = main['photos'].setdefault(pid, photo)
-            if photo['width'] * photo['height'] > old['width'] * old['height']:
-                old.update({k: photo[k] for k in ('url', 'width', 'height')})
-        for k in ('text', 'user', 'set', 'post_id'):
-            main[k] = main[k] or p[k]
-        main['count'] = max(main['count'], p['count'])
-        main['video'] = main['video'] or p['video']
-    if not main['text'] or not main['user']:
-        for data in fb_data(page):
-            for obj in walk(data, ('comment', 'feedback')):
-                main['text'] = main['text'] or fb_text(obj)
-                main['user'] = main['user'] or traverse_obj(obj, ('actors', 0, 'name', {str}))
-            if main['text'] and main['user']:
-                break
+    full = [p for p in posts if p['photos'] or p['videos']]
+    main = next((p for p in full if p['known']), None) or next(iter(full), None) or posts[0]
+    for p in posts:  # the same post is described more than once, not always completely
+        if p is not main and p['number'] and p['number'] == main['number']:
+            for pid, image in p['photos'].items():
+                if pid not in main['photos'] or image['area'] > main['photos'][pid]['area']:
+                    main['photos'][pid] = image
+            main['videos'] = {**p['videos'], **main['videos']}
+            main['set'] = main['set'] or p['set']
+            main['count'] = max(main['count'], p['count'])
+    main['text'] = fb_first(data, 'message', 'text', {str}) or ''
+    main['user'] = fb_first(data, 'actors', 0, 'name', {str})
     return main
 
 
-def fb_layout(page, post_id):
-    """How the page is built, for the "copy details" text: names of fields, kinds and sizes, never what's in them."""
-    def paths(node, at=''):
-        if isinstance(node, dict):
-            if url_or_none(node.get('uri')):
-                yield f'{at}.uri({node.get("width")}x{node.get("height")})'
-            for k, v in node.items():
-                if isinstance(v, (dict, list)):
-                    kind = v.get('__typename') if isinstance(v, dict) else None
-                    yield from paths(v, f'{at}.{k}' + (f'<{kind}>' if kind else ''))
-        elif isinstance(node, list):
-            for v in node:
-                yield from paths(v, f'{at}[]')
-
-    queries = re.findall(r'"adp_(\w+?)RelayPreloader', page)
-    out = {'queries': list(dict.fromkeys(queries)), 'posts': []}
-    for data in fb_data(page):
-        for obj in walk(data, ('comment', 'feedback')):
-            if isinstance(obj.get('attachments'), list) and obj['attachments'] and len(out['posts']) < 4:
-                found = {}
-                for path in paths(obj['attachments']):
-                    found[path] = found.get(path, 0) + 1
-                out['posts'].append([obj.get('__typename'), sorted(k for k in obj if 'url' in k.lower() or 'id' in k.lower()), found])
-    return json.dumps(out)
-
-
 def fb_photo_page(ie, pid, set_id=None):
-    """A photo's own page has it at full size, and knows which photo comes next: (photo, next id, text, user)."""
-    page, _ = fb_open(ie, f'{FB}/photo/?fbid={pid}' + (f'&set={set_id}' if set_id else ''), pid, 'Downloading photo page')
-    found, following, text, user = {}, None, '', None
-    for data in fb_data(page):
-        for obj in walk(data, ('comment', 'feedback')):
-            if is_photo(obj) and str(obj['id']) == str(pid):
-                fb_photos({'photo': obj}, found)
-                text = text or fb_text(obj)
-                user = user or traverse_obj(obj, ('owner', 'name', {str}))
-            following = following or traverse_obj(obj, ('nextMediaAfterNodeId', 'id', {str}))
-    photo = found.get(str(pid))
-    if not photo or not photo['url']:
+    """A photo's own page has it at full size, and knows which photo comes next: (picture, next id, data)."""
+    page, data = fb_open(ie, f'{FB}/photo/?fbid={pid}' + (f'&set={set_id}' if set_id else ''), pid, 'Downloading photo page')
+    best = None
+    for block in data:
+        for obj in walk(block, ('comment', 'feedback')):
+            if kind_of(obj) == 'Photo' and str(obj.get('id')) == str(pid):
+                image = fb_image(obj)
+                if image and (best is None or image['area'] > best['area']):
+                    best = image
+    if not best:
         if 'CometErrorRoot.react' in page:
             raise ExtractorError('HTTP Error 429: Facebook is limiting requests for now', expected=True)
-        raise ExtractorError('This photo does not exist or is private', expected=True)
-    return photo, following, text, user
+        raise ExtractorError('login required: the photo is private, or it was removed', expected=True)
+    return best, fb_first(data, 'nextMediaAfterNodeId', 'id', {str}), data
 
 
-def fb_full_size(ie, photos, set_id, count=0):
-    """Replaces small copies with the full-size photo, and fetches the photos the post's page didn't list."""
-    def full(pid):
-        p = photos[pid]
-        if p['url'] and (max(p['width'], p['height']) >= 2048 or p['full'] and p['width'] * p['height'] >= p['full']):
-            return None
-        try:
-            return fb_photo_page(ie, pid, set_id)
-        except ExtractorError as e:
-            ie.write_debug(f'photo {pid}: {e}')
-            return None
-
-    ids = list(photos)
-    last = None
-    with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        for pid, got in zip(ids, pool.map(full, ids)):
-            if got and got[0]['width'] * got[0]['height'] >= photos[pid]['width'] * photos[pid]['height']:
-                photos[pid].update(got[0])
-            last = got or last if pid != ids[-1] else got
-    if set_id and count > len(photos):
-        try:
-            following = (last or fb_photo_page(ie, ids[-1], set_id))[1]
-            while following and following not in photos and len(photos) < min(count, MAX_PHOTOS):
-                photo, after, _, _ = fb_photo_page(ie, following, set_id)
-                photos[following], following = photo, after
-        except ExtractorError as e:
-            ie.report_warning(f'Got {len(photos)} of {count} photos: {e}')
-    return {pid: p for pid, p in photos.items() if p['url']}
+def fb_rest(ie, photos, set_id, count):
+    """A post's page lists its first photos only. The others are reached one from the other."""
+    if not set_id or not photos or count <= len(photos):
+        return photos
+    try:
+        following = fb_photo_page(ie, list(photos)[-1], set_id)[1]
+        while following and following not in photos and len(photos) < min(count, MAX_PHOTOS):
+            picture, after, _ = fb_photo_page(ie, following, set_id)
+            photos[following], following = picture, after
+    except ExtractorError as e:
+        ie.report_warning(f'{len(photos)} of {count} photos: {e}')
+    return photos
 
 
 def fb_items(photos):
@@ -269,38 +244,57 @@ class _AswanyFacebookIE(FacebookIE, plugin_name='aswany'):
         page, self._page = self._page, None
         return page if page is not None else super()._download_webpage(url_or_request, video_id, *args, **kwargs)
 
+    def _with_page(self, url, page):
+        """What yt-dlp makes of a page we already have."""
+        self._page = page
+        try:
+            return super()._real_extract(url)
+        finally:
+            self._page = None
+
+    def _clip(self, vid, node):
+        """A video from a place where yt-dlp doesn't look, like the cards of an ad: shown to it as a page of its own."""
+        block = {'require': [['RelayPrefetchedStreamCache', 'next', [], ['', {'__bbox': {'result': {'data': {'video': node}}}}]]]}
+        try:
+            info = self._with_page(f'{FB}/watch/?v={vid}', f'<script type="application/json" data-sjs>{json.dumps(block)}</script>')
+            if info.get('formats'):
+                return {**info, 'id': vid}
+        except ExtractorError as e:
+            self.write_debug(f'video {vid}: {e}')
+        return self.url_result(f'{FB}/watch/?v={vid}', FacebookIE, vid)
+
     def _real_extract(self, url):
-        if url.startswith('facebook:') or '/watchparty/' in url:
+        if not re.search(r'/posts/|/permalink|story_fbid=|/groups/', url):
             return super()._real_extract(url)
         pid = self._match_id(url)
-        page, _ = fb_open(self, url.replace('://m.facebook.com/', '://www.facebook.com/'), pid, 'Downloading post')
-        post = fb_post(page, pid)
-        self.write_debug('post: ' + (json.dumps({
-            'photos': len(post['photos']), 'video': post['video'], 'count': post['count'], 'known': post['known'],
-            'set': bool(post['set'])}) if post else 'not in the page'))
+        page, data = fb_open(self, url.replace('://m.facebook.com/', '://www.facebook.com/'), pid, 'Downloading post')
+        post = fb_post(data, pid)
+        self.write_debug('post: ' + json.dumps({
+            k: len(v) if isinstance(v, dict) else v for k, v in (post or {}).items() if k not in ('text', 'user', 'number')}))
+        if not post:
+            if any(w in page for w in ("This content isn't available", 'CometErrorRoot.react', 'login_form')):
+                raise ExtractorError('login required: the post is private, or it was removed', expected=True)
+            return self._with_page(url, page)
+        if not post['videos'] and not post['photos']:
+            if post['kinds']:
+                raise ExtractorError(f'unknown kind of post: {", ".join(post["kinds"])}', expected=True)
+            raise ExtractorError('nothing to download: this post has no photos or videos', expected=True)
 
-        self.write_debug('post: ' + fb_layout(page, pid))
-
-        videos = None
-        if not post or post['video'] or not post['photos']:
-            self._page = page  # yt-dlp needs the same page: no need to download it twice
+        videos = []
+        if post['videos']:
             try:
-                videos = super()._real_extract(url)
+                videos = videos_of(self._with_page(url, page))
             except ExtractorError:
-                if post and not post['photos']:
-                    raise ExtractorError('nothing to download: this post has no photos or videos', expected=True)
-                if not post:
-                    if "This content isn't available" in page or 'CometErrorRoot.react' in page:
-                        raise ExtractorError('login required: the post is private, or it was removed', expected=True)
-                    raise
-            finally:
-                self._page = None
-            if not post or not post['photos']:
-                return videos
-
-        set_id = post['set'] or (f'pcb.{post["post_id"]}' if post['post_id'] else None)
-        items = fb_items(fb_full_size(self, post['photos'], set_id, post['count']))
-        return as_post(self, pid, (videos_of(videos) if videos else []) + items, post['text'], post['user'], post['text'])
+                videos = []
+            if len(videos) < len(post['videos']):
+                videos = [self._clip(vid, node) for vid, node in post['videos'].items()]
+            if not post['photos']:
+                return videos[0] if len(videos) == 1 else as_post(self, pid, videos, post['text'], post['user'], post['text'])
+        photos = fb_rest(self, post['photos'], post['set'], post['count'])
+        return {
+            **as_post(self, pid, videos + fb_items(photos), post['text'], post['user'], post['text']),
+            'playlist_count': max(post['count'], len(videos) + len(photos)),
+        }
 
 
 class AswanyFacebookPhotoIE(InfoExtractor):
@@ -312,9 +306,9 @@ class AswanyFacebookPhotoIE(InfoExtractor):
 
     def _real_extract(self, url):
         pid = self._match_id(url)
-        set_id = traverse_obj(parse_qs(url), ('set', 0))
-        photo, _, text, user = fb_photo_page(self, pid, set_id)
-        return as_post(self, pid, fb_items({pid: photo}), text, user, text)
+        picture, _, data = fb_photo_page(self, pid, traverse_obj(parse_qs(url), ('set', 0)))
+        text = fb_first(data, 'message', 'text', {str})
+        return as_post(self, pid, fb_items({pid: picture}), text, fb_first(data, 'owner', 'name', {str}), text)
 
 
 class AswanyFacebookAlbumIE(InfoExtractor):
@@ -323,18 +317,19 @@ class AswanyFacebookAlbumIE(InfoExtractor):
 
     def _real_extract(self, url):
         set_id = self._match_id(url)
-        page, _ = fb_open(self, f'{FB}/media/set/?set={set_id}', set_id, 'Downloading album')
-        photos, title, user = {}, '', None
-        for data in fb_data(page):
-            for obj in walk(data, ('comment', 'feedback')):
+        page, data = fb_open(self, f'{FB}/media/set/?set={set_id}', set_id, 'Downloading album')
+        ids = []
+        for block in data:
+            for obj in walk(block, ('comment', 'feedback')):
                 if isinstance(obj.get('mediaset'), dict):
-                    fb_photos(obj['mediaset'], photos)
-                    title = title or traverse_obj(obj, ('mediaset', 'title', 'text', {str})) or ''
-                    user = user or traverse_obj(obj, ('mediaset', 'owner', 'name', {str}))
-        if not photos:
+                    ids += [str(n['id']) for n in walk(obj['mediaset'], OTHERS) if kind_of(n) == 'Photo' and n.get('id')]
+        ids = list(dict.fromkeys(ids))
+        if not ids:
             raise ExtractorError('login required: the album is private, or it was removed', expected=True)
-        photos = fb_full_size(self, photos, set_id, MAX_PHOTOS)
-        return as_post(self, set_id, fb_items(photos), title, user)
+        photos = {ids[0]: fb_photo_page(self, ids[0], set_id)[0]}
+        photos = fb_rest(self, photos, set_id, MAX_PHOTOS)
+        return as_post(self, set_id, fb_items(photos), fb_first(data, 'mediaset', 'title', 'text', {str}),
+                       fb_first(data, 'mediaset', 'owner', 'name', {str}))
 
 
 class AswanyFacebookShareIE(InfoExtractor):
@@ -351,10 +346,12 @@ class AswanyFacebookShareIE(InfoExtractor):
                 (r'<link[^>]+rel="canonical"[^>]+href="([^"]+)"', r'<meta[^>]+property="og:url"[^>]+content="([^"]+)"'),
                 page, 'post address', default='')) or real
         parsed = urllib.parse.urlparse(real)
-        if re.match(r'/(?:login|checkpoint)\b', parsed.path):
-            real = traverse_obj(parse_qs(real), ('next', 0)) or real
-            parsed = urllib.parse.urlparse(real)
-        if self.suitable(real) or re.match(r'/(?:login|checkpoint)\b', parsed.path):
+        if re.match(LOGIN, parsed.path):
+            behind = traverse_obj(parse_qs(real), ('next', 0, {url_or_none})) or ''
+            if 'facebook.com/' in behind:  # the login page says where the link goes, and that page may be public
+                real = behind
+                parsed = urllib.parse.urlparse(real)
+        if self.suitable(real) or re.match(LOGIN, parsed.path):
             raise ExtractorError('login required: Facebook shows this only to logged-in users', expected=True)
         # Only what identifies the post; the rest is tracking
         query = [(k, v) for k, v in urllib.parse.parse_qsl(parsed.query)
