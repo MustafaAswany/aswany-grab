@@ -14,6 +14,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -26,11 +27,26 @@ def look(url, plugins):
     cmd = [sys.executable, os.path.join(ENGINE, 'yt-dlp'), '-J', '-v', '--no-playlist', '--ignore-no-formats-error',
            '--extractor-retries', '1', '--retries', '2', '--socket-timeout', '15', '--playlist-items', '1:80',
            '--plugin-dirs', plugins, url]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=200)
-    if r.returncode or not r.stdout.strip().startswith('{'):
-        errors = [l for l in r.stderr.splitlines() if l.startswith('ERROR')]
-        return None, (errors or r.stderr.splitlines() or ['?'])[-1], r.stderr
-    return json.loads(r.stdout), None, r.stderr
+    last = time.time()
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    out = []
+    reader = threading.Thread(target=lambda: out.append(p.stdout.read()))
+    reader.start()
+    log, steps = [], []
+    for line in p.stderr:
+        now = time.time()
+        steps.append((now - last, log[-1] if log else 'start'))
+        last = now
+        log.append(line.rstrip('\n'))
+    p.wait(200)
+    reader.join()
+    steps.append((time.time() - last, log[-1] if log else 'start'))
+    slow = ', '.join(f'{s:.1f}s after "{l[:60]}"' for s, l in sorted(steps, reverse=True)[:3])
+    log.append(f'SLOW {slow}')
+    if p.returncode or not out[0].strip().startswith('{'):
+        errors = [l for l in log if l.startswith('ERROR')]
+        return None, (errors or log or ['?'])[-1], '\n'.join(log)
+    return json.loads(out[0]), None, '\n'.join(log)
 
 
 def size_of(data):
@@ -93,7 +109,7 @@ def main():
             except subprocess.TimeoutExpired:
                 info, error, log = None, 'timeout', ''
             notes = [l.split('post: ', 1)[1] for l in log.splitlines() if 'post: {' in l or 'post: not in' in l]
-            notes += [l[7:160] for l in log.splitlines() if l.startswith('[debug] photo ')][:3]
+            notes += [l for l in log.splitlines() if l.startswith('SLOW') and time.time() - t > 4]
             if 'Error while importing' in log:
                 notes.append('ADD-ON FAILED TO LOAD')
             if info:
