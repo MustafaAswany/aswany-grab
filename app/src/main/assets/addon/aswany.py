@@ -184,19 +184,29 @@ def fb_post(page, post_id):
 
 
 def fb_layout(page, post_id):
-    """How the page is built, for the "copy details" text: names of fields and kinds, never what's in them."""
-    seen, where, posts = 0, {}, []
+    """How the page is built, for the "copy details" text: names of fields, kinds and sizes, never what's in them."""
+    def paths(node, at=''):
+        if isinstance(node, dict):
+            if url_or_none(node.get('uri')):
+                yield f'{at}.uri({node.get("width")}x{node.get("height")})'
+            for k, v in node.items():
+                if isinstance(v, (dict, list)):
+                    kind = v.get('__typename') if isinstance(v, dict) else None
+                    yield from paths(v, f'{at}.{k}' + (f'<{kind}>' if kind else ''))
+        elif isinstance(node, list):
+            for v in node:
+                yield from paths(v, f'{at}[]')
+
+    queries = re.findall(r'"adp_(\w+?)RelayPreloader', page)
+    out = {'queries': list(dict.fromkeys(queries)), 'posts': []}
     for data in fb_data(page):
-        seen += 1
-        for obj in walk(data):
-            for k, v in obj.items():
-                if post_id and isinstance(v, str) and post_id in v:
-                    key = f'{obj.get("__typename") or "-"}.{k}'
-                    where[key] = where.get(key, 0) + 1
-            if isinstance(obj.get('attachments'), list):
-                kinds = [n.get('__typename') for a in obj['attachments'] if isinstance(a, dict) for n in walk(a, NOT_THE_POST) if n.get('__typename')]
-                posts.append(f'{obj.get("__typename") or "-"}{"!" if post_id and post_id in json.dumps(obj) else ""}:{"+".join(dict.fromkeys(kinds)) or len(obj["attachments"])}')
-    return json.dumps({'blocks': seen, 'number_in': where, 'posts': posts[:12]})
+        for obj in walk(data, ('comment', 'feedback')):
+            if isinstance(obj.get('attachments'), list) and obj['attachments'] and len(out['posts']) < 4:
+                found = {}
+                for path in paths(obj['attachments']):
+                    found[path] = found.get(path, 0) + 1
+                out['posts'].append([obj.get('__typename'), sorted(k for k in obj if 'url' in k.lower() or 'id' in k.lower()), found])
+    return json.dumps(out)
 
 
 def fb_photo_page(ie, pid, set_id=None):
