@@ -15,7 +15,13 @@ def sheet(files, width):
     b = io.BytesIO(); s.save(b, 'JPEG', quality=82)
     return b.getvalue()
 
-files = sorted(glob.glob('shots/*.png'))
+def readable(f):
+    try:
+        Image.open(f).load(); return True
+    except Exception:
+        return False
+
+files = [f for f in sorted(glob.glob('shots/*.png')) if readable(f)]
 for k in range(0, len(files), 5):
     print('SHEET', k // 5, [os.path.basename(f) for f in files[k:k + 5]])
     show(f'SHOT{k // 5}', sheet(files[k:k + 5], 400))

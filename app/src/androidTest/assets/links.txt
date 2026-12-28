@@ -1,0 +1,32 @@
+fb share (user)	https://www.facebook.com/share/1EaycZr1yC/
+fb reel	https://www.facebook.com/reel/1195289147628387
+fb watch	https://www.facebook.com/watch/?v=1165557851291824
+fb page video	https://www.facebook.com/100064860875397/videos/644342003942740
+fb group video	https://www.facebook.com/groups/1645456212344334/posts/3737828833107051/
+fb photo	https://www.facebook.com/photo/?fbid=10165113568399554&set=t.100064860875397&type=3
+fb photo.php	https://www.facebook.com/photo.php?fbid=1156625586261770
+fb photo 2	https://www.facebook.com/photo/?fbid=10160743390456729
+fb photos/ path	https://www.facebook.com/Facebook/photos/a.10152716010956729/10152716011076729
+fb post 40 photos	https://www.facebook.com/joho.press.jp/posts/pfbid02mfFRpVkErLQxQ8cpD2f1hwXEVsFzK8kfNBKdK2Jndnx6AkmMQZuXhovwDgwvoDNil
+fb permalink photos	https://www.facebook.com/permalink.php?story_fbid=pfbid02P6zhg3UN71iAM1kiprstNfZuArXc83n5n1X842kPbsyQU6BdAUacgNsHw3LkmKasl&id=61558212601742
+fb permalink 2	https://www.facebook.com/permalink.php?story_fbid=pfbid034C2PVBhr311C2jo91sBMNwfvcBeLmspzTXLikp37aEqKsdh47mW7ZX8hcS3Ba8Uul&id=61573780995993
+fb album	https://www.facebook.com/media/set/?set=a.10152716010956729&type=3
+ig reel	https://www.instagram.com/reel/Chunk8-jurw/
+ig photos	https://www.instagram.com/p/BqvsDleB3lV/
+ig carousel	https://www.instagram.com/p/BtOvDOfhvRr/
+ig share p	https://www.instagram.com/share/p/BACiUUUYQV
+pin photo	https://www.pinterest.com/pin/858146903966145189/
+pin 3 photos	https://jp.pinterest.com/pin/858146904010573850/
+pin.it (deleted)	https://pin.it/Hvt8hgT
+pin video	https://www.pinterest.com/pin/664281013778109217/
+x photo	https://x.com/supernaturepics/status/604341487988576256
+x 4 photos	https://twitter.com/perrypumas/status/894001459754180609
+x photo and video	https://x.com/carrotsprout_/status/1577924293023133696
+x video	https://x.com/captainamerica/status/719944021058060289
+reddit gallery	https://www.reddit.com/gallery/hrrh23
+reddit photo	https://www.reddit.com/r/lavaporn/comments/8cqhub/
+tiktok photos	https://www.tiktok.com/@chillezy/photo/7240568259186019630
+soundcloud	https://soundcloud.com/ethmusic/lostin-powers-she-so-heavy
+article picture	https://github.com/MustafaAswany/aswany-grab
+article picture 2	https://en.wikipedia.org/wiki/Cairo
+direct photo	https://upload.wikimedia.org/wikipedia/commons/a/a9/Example.jpg

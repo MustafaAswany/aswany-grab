@@ -1,0 +1,23 @@
+name: Check links
+
+# Quick look at what the engine finds behind the links in app/src/androidTest/assets/links.txt, without an emulator
+on:
+  push:
+    branches: ['ci-try**']
+  workflow_dispatch:
+    inputs:
+      links:
+        description: 'Links to check (separated by spaces); empty = the whole list'
+
+jobs:
+  links:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: bash scripts/fetch-engine.sh && python3 scripts/test-addon.py
+      - env:
+          LINKS: ${{ inputs.links }}
+        run: python3 scripts/check-links.py $LINKS

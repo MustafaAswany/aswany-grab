@@ -427,7 +427,7 @@ fun JobCard(job: Job) {
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(job.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Text(job.title, Modifier.fillMaxWidth(), maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, style = AnyLanguage)
                 Spacer(Modifier.height(2.dp))
                 val status = when (job.status) {
                     Status.QUEUED -> "مستني دوره"
@@ -440,7 +440,7 @@ fun JobCard(job: Job) {
                     Status.FAILED -> "فشل"
                     Status.CANCELED -> "اتلغى"
                 }
-                Text("${job.label()}  ·  $status", color = if (job.status == Status.FAILED) MaterialTheme3Error else Muted, fontSize = 12.sp)
+                Text("${isolate(job.label())}  ·  ${isolate(status)}", color = if (job.status == Status.FAILED) MaterialTheme3Error else Muted, fontSize = 12.sp)
             }
             when (job.status) {
                 Status.QUEUED, Status.RUNNING -> IconButton({ Downloads.cancel(ctx, job.id) }) { Icon(Icons.Rounded.Close, null, tint = Muted) }
@@ -464,6 +464,7 @@ fun JobCard(job: Job) {
         if (job.status == Status.FAILED && job.error != null) {
             Spacer(Modifier.height(6.dp))
             Text(job.error, color = Muted, fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            job.login?.let { LoginButton(it) { Downloads.retry(ctx, job) } }
             job.detail?.let { CopyDetail(it) }
         }
     }
@@ -528,13 +529,13 @@ fun SettingsScreen() {
         Section("تسجيل الدخول للمواقع") {
             Text("للمحتوى الخاص أو اللي محتاج حساب. الدخول بيفضل على الموبايل بس.", color = Muted, fontSize = 13.sp)
             Spacer(Modifier.height(8.dp))
-            Cookies.sites.forEach { (name, url) ->
+            Cookies.sites.forEach { (name, _) ->
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
-                            ctx.startActivity(Intent(ctx, LoginActivity::class.java).putExtra("url", url).putExtra("name", name))
+                            ctx.startActivity(LoginActivity.intent(ctx, name))
                         }
                         .padding(vertical = 10.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,

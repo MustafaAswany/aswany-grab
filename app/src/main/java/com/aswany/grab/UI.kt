@@ -1,5 +1,7 @@
 package com.aswany.grab
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Button
@@ -50,7 +53,10 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -93,6 +99,15 @@ fun extractUrl(text: String?): String? {
     val m = Regex("""https?://[^\s<>"']+""").find(text) ?: return null
     return m.value.trimEnd(')', ']', '.', ',', '!', '؟', '،')
 }
+
+/**
+ * For text that may be English inside the Arabic screens: laid out in its own direction (otherwise the end of a cut
+ * line is lost), and still starting from the right.
+ */
+val AnyLanguage = TextStyle(textDirection = TextDirection.Content, textAlign = TextAlign.Right)
+
+/** Keeps the pieces of a mixed Arabic and English line in their order. */
+fun isolate(s: String) = "\u2068$s\u2069"
 
 fun formatSize(bytes: Long): String = when {
     bytes <= 0 -> ""
@@ -156,7 +171,7 @@ private fun KindTab(icon: ImageVector, text: String, selected: Boolean, enabled:
 /** Preview of the analyzed link + choose video / audio / image + download. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PickerContent(info: MediaInfo, onDownload: (Job) -> Unit) {
+fun PickerContent(info: MediaInfo, onAgain: () -> Unit, onDownload: (Job) -> Unit) {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
     val imageChoices = remember(info) {
@@ -211,13 +226,30 @@ fun PickerContent(info: MediaInfo, onDownload: (Job) -> Unit) {
             }
         }
         Spacer(Modifier.height(12.dp))
-        Text(info.title, fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(info.title, Modifier.fillMaxWidth(), fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, style = AnyLanguage)
         val meta = listOfNotNull(
             info.site, info.uploader,
             if (info.isPlaylist) "قايمة تشغيل" + (if (info.itemCount > 1) " (${info.itemCount} فيديو)" else "")
             else if (info.itemCount > 1) "${info.itemCount} عناصر" else null,
-        ).joinToString("  ·  ")
+        ).joinToString("  ·  ") { isolate(it) }
         Text(meta, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (info.total > info.itemCount) {
+            val logged = remember(info) { info.site in Cookies.loggedInSites(ctx) }
+            Spacer(Modifier.height(10.dp))
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Surface2)
+                    .padding(12.dp),
+            ) {
+                Text(
+                    "دول ${info.itemCount} بس من ${info.total}." + if (logged) "" else " ${info.site} مش بيعرض الباقي غير بتسجيل دخول.",
+                    color = Muted, fontSize = 13.sp,
+                )
+                if (!logged) LoginButton(info.site, onAgain)
+            }
+        }
 
         Spacer(Modifier.height(16.dp))
         Row(
@@ -289,7 +321,7 @@ fun PickerContent(info: MediaInfo, onDownload: (Job) -> Unit) {
 sealed interface Analysis {
     data object Idle : Analysis
     data class Loading(val stage: String = "بيجيب التفاصيل…") : Analysis
-    data class Failed(val msg: String, val detail: String? = null) : Analysis
+    data class Failed(val msg: String, val detail: String? = null, val login: String? = null) : Analysis
     data class Ready(val info: MediaInfo) : Analysis
 }
 
@@ -328,12 +360,16 @@ fun AnalysisView(state: Analysis, onRetry: () -> Unit, onQuick: (Kind) -> Unit, 
             }
             Spacer(Modifier.height(6.dp))
             Text(state.msg, color = Muted, fontSize = 14.sp)
+            state.login?.let {
+                Spacer(Modifier.height(10.dp))
+                LoginButton(it, onRetry)
+            }
             Row {
                 TextButton(onClick = onRetry) { Text("جرّب تاني", color = BrandLight) }
                 state.detail?.let { CopyDetail(it) }
             }
         }
-        is Analysis.Ready -> PickerContent(state.info, onDownload)
+        is Analysis.Ready -> PickerContent(state.info, onRetry, onDownload)
     }
 }
 
@@ -350,7 +386,7 @@ fun rememberAnalysis(url: String?, nonce: Int): Analysis {
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Throwable) {
-            Analysis.Failed(e.message ?: "خطأ غير معروف", (e as? GrabException)?.detail)
+            Analysis.Failed(e.message ?: "خطأ غير معروف", (e as? GrabException)?.detail, (e as? GrabException)?.login)
         }
     }
     return state
@@ -363,6 +399,24 @@ fun <T> Choices(items: List<T>, item: @Composable (T) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) { items.forEach { item(it) } }
+}
+
+/** Opens the login page of [site]; [onDone] runs when the user comes back logged in. */
+@Composable
+fun LoginButton(site: String, onDone: () -> Unit) {
+    val ctx = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (it.resultCode == android.app.Activity.RESULT_OK) onDone()
+    }
+    Button(
+        onClick = { launcher.launch(LoginActivity.intent(ctx, site)) },
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = Brand),
+    ) {
+        Icon(Icons.Rounded.Lock, null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("سجّل دخول $site", fontWeight = FontWeight.Bold)
+    }
 }
 
 /** Copies the raw reason of a failure, so it can be sent to whoever fixes the app. */

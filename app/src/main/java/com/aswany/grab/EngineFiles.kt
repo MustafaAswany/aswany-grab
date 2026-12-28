@@ -22,7 +22,10 @@ object EngineFiles {
     private fun root(ctx: Context) = File(ctx.noBackupFilesDir, "youtubedl-android/yt-dlp")
     private fun current(ctx: Context) = File(root(ctx), "yt-dlp")
 
-    fun version(ctx: Context): String? = versionOf(current(ctx))
+    /** Null when there's no engine, or when a part it can't start without is gone. */
+    fun version(ctx: Context): String? = current(ctx)
+        .takeIf { dir -> listOf("__main__.py", "yt_dlp/__init__.py", "yt_dlp/YoutubeDL.py").all { File(dir, it).exists() } }
+        ?.let { versionOf(it) }
 
     fun isWarm(ctx: Context) = File(current(ctx), "yt_dlp/__pycache__").exists()
 
@@ -49,10 +52,30 @@ object EngineFiles {
             ?.forEach { it.deleteRecursively() }
         val bundled = runCatching { ctx.assets.open("engine/version.txt").bufferedReader().readText().trim() }
             .getOrNull() ?: return // no bundled engine: the library falls back to its own copy
-        if (!newer(bundled, version(ctx))) return
+        if (newer(bundled, version(ctx))) installBundled(ctx)
+    }
+
+    /** Puts the engine that came with the app in place of the current one. */
+    fun installBundled(ctx: Context) {
         val dir = unpack(ctx, ctx.assets.open("engine/yt-dlp").use { it.readBytes() })
         swap(ctx, dir)?.deleteRecursively()
     }
+
+    /**
+     * Our add-on for yt-dlp, which finds the photos of posts: the folder to give as --plugin-dirs. It's rewritten
+     * when an app update brings a newer copy; engine updates don't touch it.
+     */
+    fun addOn(ctx: Context): File? = runCatching {
+        val dir = File(ctx.noBackupFilesDir, "youtubedl-android/addon")
+        val file = File(dir, "aswany/yt_dlp_plugins/extractor/aswany.py")
+        val ours = ctx.assets.open("addon/aswany.py").use { it.readBytes() }
+        if (!file.exists() || !file.readBytes().contentEquals(ours)) {
+            file.parentFile?.mkdirs()
+            val tmp = File(dir, "new").apply { writeBytes(ours) }
+            if (!tmp.renameTo(file)) error("couldn't write the add-on")
+        }
+        dir
+    }.getOrNull()
 
     fun unpack(ctx: Context, bytes: ByteArray): File {
         // The file is "#!/usr/bin/env python3\n" followed by a normal zip
@@ -62,16 +85,17 @@ object EngineFiles {
         ) start++
         val dir = File(root(ctx), "new-${System.currentTimeMillis()}").apply { mkdirs() }
         val base = dir.canonicalPath + File.separator
+        val written = ArrayList<File>()
         ZipInputStream(ByteArrayInputStream(bytes, start, bytes.size - start)).use { zip ->
             while (true) {
                 val e = zip.nextEntry ?: break
                 val f = File(dir, e.name)
                 if (!f.canonicalPath.startsWith(base)) error("bad engine file")
                 if (e.isDirectory) f.mkdirs()
-                else { f.parentFile?.mkdirs(); f.outputStream().use { zip.copyTo(it) } }
+                else { f.parentFile?.mkdirs(); f.outputStream().use { zip.copyTo(it) }; written += f }
             }
         }
-        if (!File(dir, "__main__.py").exists() || versionOf(dir) == null) {
+        if (!File(dir, "__main__.py").exists() || versionOf(dir) == null || !written.all { it.exists() }) {
             dir.deleteRecursively()
             error("engine file is incomplete")
         }

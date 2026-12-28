@@ -30,7 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,31 +42,49 @@ import androidx.compose.ui.unit.sp
 
 /** Opens as a bottom sheet over Instagram / YouTube / any app that shares a link. */
 class ShareActivity : ComponentActivity() {
+    private var url by mutableStateOf<String?>(null)
+    private var nonce by mutableIntStateOf(0)
 
-    @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (open(intent)) show()
+    }
+
+    /** Another link was shared while the sheet of the last one is still open behind: the new one takes its place. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        open(intent)
+    }
+
+    /** Takes the link out of what was shared. False if there's nothing to show for it. */
+    private fun open(intent: Intent): Boolean {
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)
             ?: (if (Build.VERSION.SDK_INT >= 23) intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString() else null)
             ?: intent.dataString
-        val url = extractUrl(text)
-        if (url == null) {
+        val link = extractUrl(text)
+        if (link == null) {
             Toast.makeText(this, "مالقيتش لينك في اللي اتشارك", Toast.LENGTH_SHORT).show()
-            finish(); return
+            finish()
+            return false
         }
-        val prefs = Prefs(this)
-        val quick = prefs.shareAction
+        val quick = Prefs(this).shareAction
         if (quick != "ask") {
             // "Download right away": the download finds the details itself, so there's nothing to wait for here
-            quickStart(url, if (quick == "audio") Kind.AUDIO else Kind.VIDEO)
-            return
+            quickStart(link, if (quick == "audio") Kind.AUDIO else Kind.VIDEO)
+            return false
         }
+        url = link
+        nonce++
+        return true
+    }
 
+    @OptIn(ExperimentalMaterial3Api::class)
+    private fun show() {
         setContent {
             GrabTheme {
                 val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-                var nonce by remember { mutableIntStateOf(0) }
                 val analysis = rememberAnalysis(url, nonce)
 
                 fun start(job: Job) {
@@ -108,7 +126,7 @@ class ShareActivity : ComponentActivity() {
                             Spacer(Modifier.width(8.dp))
                             Text("Aswany Downloader", fontWeight = FontWeight.Black, fontSize = 18.sp)
                         }
-                        AnalysisView(analysis, onRetry = { nonce++ }, onQuick = { quickStart(url, it) }) { start(it) }
+                        AnalysisView(analysis, onRetry = { nonce++ }, onQuick = { kind -> url?.let { quickStart(it, kind) } }) { start(it) }
                         Spacer(Modifier.height(8.dp))
                     }
                 }

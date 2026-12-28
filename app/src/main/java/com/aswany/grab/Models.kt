@@ -12,6 +12,8 @@ data class ImageItem(
     val url: String,
     val ext: String,
     val headers: Map<String, String> = emptyMap(),
+    /** Other copies of the same picture for when [url] doesn't work, from best to worst. */
+    val others: List<String> = emptyList(),
 )
 
 data class MediaInfo(
@@ -28,6 +30,8 @@ data class MediaInfo(
     val images: List<ImageItem>,
     val itemCount: Int,
     val thumbHeaders: Map<String, String>,
+    /** How many items the post really has. More than [itemCount] when the site shows the rest only after a login. */
+    val total: Int = itemCount,
     /** Saved analysis: the download starts from it instead of asking the site again. */
     val infoPath: String? = null,
     /** Which way of reaching the site worked (index in Engine.strategies). */
@@ -60,6 +64,8 @@ data class Job(
     val stage: String? = null,
     val speed: Long = 0,
     val detail: String? = null,
+    /** The site to log in to, when that's what the download needs. */
+    val login: String? = null,
     /** How many times this job was started; stops endless resuming. */
     val tries: Int = 0,
 ) {
@@ -75,9 +81,11 @@ data class Job(
         put("status", status.name); put("error", error ?: "")
         put("saved", JSONArray(savedUris)); put("created", created)
         put("infoPath", infoPath ?: ""); put("strategy", strategy); put("quick", quick)
-        put("detail", detail ?: ""); put("tries", tries)
+        put("detail", detail ?: ""); put("login", login ?: ""); put("tries", tries)
         put("images", JSONArray().apply {
-            images.forEach { put(JSONObject().put("url", it.url).put("ext", it.ext).put("headers", JSONObject(it.headers))) }
+            images.forEach {
+                put(JSONObject().put("url", it.url).put("ext", it.ext).put("headers", JSONObject(it.headers)).put("others", JSONArray(it.others)))
+            }
         })
     }
 
@@ -96,8 +104,10 @@ data class Job(
                 images = if (imgs == null) emptyList() else (0 until imgs.length()).map {
                     val i = imgs.getJSONObject(it)
                     val h = i.optJSONObject("headers")
+                    val more = i.optJSONArray("others")
                     ImageItem(i.optString("url"), i.optString("ext"),
-                        h?.keys()?.asSequence()?.associateWith { k -> h.optString(k) } ?: emptyMap())
+                        h?.keys()?.asSequence()?.associateWith { k -> h.optString(k) } ?: emptyMap(),
+                        if (more == null) emptyList() else (0 until more.length()).map { n -> more.getString(n) })
                 },
                 status = Status.valueOf(o.optString("status", "DONE")),
                 error = o.optString("error").ifBlank { null },
@@ -107,6 +117,7 @@ data class Job(
                 strategy = o.optInt("strategy"),
                 quick = o.optBoolean("quick"),
                 detail = o.optString("detail").ifBlank { null },
+                login = o.optString("login").ifBlank { null },
                 tries = o.optInt("tries"),
             )
         }

@@ -1,13 +1,19 @@
 package com.aswany.grab
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -26,7 +32,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -36,26 +44,41 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
 
-/** Log in to a site inside a WebView, then export its cookies for yt-dlp. */
+/**
+ * Log in to a site inside a WebView, then export its cookies for yt-dlp. Closes by itself once the site has logged
+ * the user in, and answers RESULT_OK if there's a login to use.
+ */
 class LoginActivity : ComponentActivity() {
     private var web: WebView? = null
+    private var name = ""
+    private var before: String? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         super.onCreate(savedInstanceState)
-        val url = intent.getStringExtra("url") ?: "https://www.instagram.com/accounts/login/"
-        val name = intent.getStringExtra("name") ?: ""
+        name = intent.getStringExtra("name") ?: "Instagram"
+        val url = Cookies.sites.firstOrNull { it.first == name }?.second ?: run { finish(); return }
+        before = Cookies.session(name)
 
         setContent {
             GrabTheme {
                 var progress by remember { mutableIntStateOf(0) }
+                // The moment the site lets the user in: no need to press anything
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        delay(1000)
+                        val now = Cookies.session(name)
+                        if (now != null && now != before) { delay(1500); done(); break }
+                    }
+                }
                 BackHandler {
                     val w = web
-                    if (w != null && w.canGoBack()) w.goBack() else finish()
+                    if (w != null && w.canGoBack()) w.goBack() else done()
                 }
-                Column(
+                Surface(Modifier.fillMaxSize(), color = Bg) { Column(
                     Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
@@ -67,7 +90,7 @@ class LoginActivity : ComponentActivity() {
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton({ finish() }) { Icon(Icons.Rounded.Close, null) }
+                        IconButton({ done() }) { Icon(Icons.Rounded.Close, null) }
                         Text("سجّل دخول $name", Modifier.weight(1f), fontWeight = FontWeight.Bold)
                         Button(
                             onClick = { done() },
@@ -83,12 +106,19 @@ class LoginActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         factory = { ctx ->
                             WebView(ctx).apply {
+                                // Without a definite size, pages that fill the screen (Facebook, Instagram) come out empty
+                                layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
-                                settings.userAgentString = settings.userAgentString.replace("; wv", "")
+                                settings.userAgentString = if (name == "Facebook") Cookies.facebookAgent(ctx)
+                                else settings.userAgentString.replace("; wv", "")
                                 CookieManager.getInstance().setAcceptCookie(true)
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                                webViewClient = WebViewClient()
+                                webViewClient = object : WebViewClient() {
+                                    /** Some sites try to open their own app from here, which only breaks the page. */
+                                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean =
+                                        request?.url?.scheme?.startsWith("http") != true
+                                }
                                 webChromeClient = object : WebChromeClient() {
                                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                         progress = newProgress
@@ -99,14 +129,19 @@ class LoginActivity : ComponentActivity() {
                             }
                         },
                     )
-                }
+                } }
             }
         }
     }
 
     private fun done() {
-        val n = Cookies.export(this)
-        Toast.makeText(this, if (n > 0) "اتحفظ تسجيل الدخول ✓" else "مفيش تسجيل دخول اتحفظ", Toast.LENGTH_SHORT).show()
+        if (isFinishing) return
+        val logged = Cookies.session(name) != null
+        if (logged) {
+            Cookies.export(this)
+            setResult(Activity.RESULT_OK)
+        }
+        Toast.makeText(this, if (logged) "اتحفظ تسجيل الدخول ✓" else "ماسجّلتش دخول", Toast.LENGTH_SHORT).show()
         finish()
     }
 
@@ -114,5 +149,9 @@ class LoginActivity : ComponentActivity() {
         web?.destroy()
         web = null
         super.onDestroy()
+    }
+
+    companion object {
+        fun intent(ctx: Context, site: String) = Intent(ctx, LoginActivity::class.java).putExtra("name", site)
     }
 }

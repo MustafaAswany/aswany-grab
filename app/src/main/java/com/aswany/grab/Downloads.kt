@@ -148,7 +148,7 @@ object Downloads {
             persist(ctx)
             if (job.quick) job = fillIn(ctx, job)
             if (canceled()) throw YoutubeDL.CanceledException()
-            if (job.kind == Kind.IMAGE) Engine.downloadImages(job, dir, onTick)
+            if (job.kind == Kind.IMAGE) images(ctx, job, dir, onTick)
             else Engine.download(ctx, job, dir, canceled, onTick)
 
             if (canceled()) throw YoutubeDL.CanceledException()
@@ -165,10 +165,26 @@ object Downloads {
         } catch (e: Throwable) {
             if (canceled()) return
             val g = Engine.explain(ctx, job.url, e)
-            update(ctx, job.id) { it.copy(status = Status.FAILED, error = g.message, detail = g.detail, stage = null) }
+            update(ctx, job.id) { it.copy(status = Status.FAILED, error = g.message, detail = g.detail, login = g.login, stage = null) }
             Notices.failed(ctx, job, g.message ?: "")
         } finally {
             dir.deleteRecursively()
+        }
+    }
+
+    /** The address of a picture stops working after a while (a retry the next day): ask the site for new ones. */
+    private suspend fun images(ctx: Context, job: Job, dir: File, onTick: (Tick) -> Unit) {
+        try {
+            Engine.downloadImages(job, dir, onTick)
+        } catch (e: java.io.IOException) {
+            if (job.url.isBlank() || "HTTP Error" !in e.message.orEmpty()) throw e
+            onTick(Tick(-1f, stage = "بيجدّد روابط الصور…"))
+            val info = Engine.analyze(ctx, job.url)
+            val cover = job.images.size == 1 && (info.hasVideo || info.images.size != 1)
+            val fresh = if (cover) listOfNotNull(info.thumbnail?.let { ImageItem(it, "jpg", info.thumbHeaders) }) else info.images
+            if (fresh.isEmpty()) throw e
+            dir.listFiles()?.forEach { it.delete() }
+            Engine.downloadImages(job.copy(images = fresh), dir, onTick)
         }
     }
 
@@ -207,7 +223,7 @@ object Downloads {
 
     fun retry(ctx: Context, job: Job) {
         remove(ctx, job.id)
-        enqueue(ctx, job.copy(id = newId(), status = Status.QUEUED, progress = 0f, error = null, detail = null,
+        enqueue(ctx, job.copy(id = newId(), status = Status.QUEUED, progress = 0f, error = null, detail = null, login = null,
             savedUris = emptyList(), infoPath = null, strategy = 0, tries = 0, stage = null, speed = 0, eta = 0))
     }
 
