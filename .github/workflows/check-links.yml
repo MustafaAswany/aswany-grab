@@ -20,4 +20,4 @@ jobs:
       - run: bash scripts/fetch-engine.sh && python3 scripts/test-addon.py
       - env:
           LINKS: ${{ inputs.links }}
-        run: python3 scripts/check-links.py $LINKS
+        run: python3 scripts/check-links.py ${LINKS:-$(cat scripts/_links 2>/dev/null)}

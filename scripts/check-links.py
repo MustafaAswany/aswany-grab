@@ -83,7 +83,7 @@ def describe(info):
                     data = p.read()
                     real = '%sx%s:%dKB' % (*size_of(data)[:2], len(data) // 1024)
             except Exception as e:
-                real = type(e).__name__
+                real = f"{e} {urllib.parse.urlparse(t['url']).hostname}/{urllib.parse.urlparse(t['url']).path.split('/')[1]}"
             out.append(f"photo{'' if item.get('media_type') == 'photo' else '?'}:{t.get('width')}x{t.get('height')}={real}")
             if not t.get('width') and len(out) < 3:  # how the site scaled it, from the address
                 q = urllib.parse.urlparse(t['url'])
