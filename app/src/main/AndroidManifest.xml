@@ -43,6 +43,7 @@
             android:name=".ShareActivity"
             android:exported="true"
             android:excludeFromRecents="true"
+            android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
             android:label="@string/share_label"
             android:taskAffinity="com.aswany.grab.share"

@@ -27,4 +27,6 @@ reddit gallery	https://www.reddit.com/gallery/hrrh23
 reddit photo	https://www.reddit.com/r/lavaporn/comments/8cqhub/
 tiktok photos	https://www.tiktok.com/@chillezy/photo/7240568259186019630
 soundcloud	https://soundcloud.com/ethmusic/lostin-powers-she-so-heavy
-article picture	https://en.wikipedia.org/wiki/Cairo
+article picture	https://github.com/MustafaAswany/aswany-grab
+article picture 2	https://en.wikipedia.org/wiki/Cairo
+direct photo	https://upload.wikimedia.org/wikipedia/commons/a/a9/Example.jpg
