@@ -31,13 +31,22 @@ def share(url):
     sh('input keyevent HOME'); time.sleep(1)
     sh(f"am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT '{url}' -n {P}/.ShareActivity")
 
+def says(*starts): print('SAYS', [t[0] for t in texts() if t[0].strip('\u2068\u2069').startswith(starts)], flush=True)
+
+# Posts of Facebook: only what the app says about them
+for url in ('https://www.facebook.com/share/1EaycZr1yC/', 'https://www.facebook.com/joho.press.jp/posts/pfbid02mfFRpVkErLQxQ8cpD2f1hwXEVsFzK8kfNBKdK2Jndnx6AkmMQZuXhovwDgwvoDNil'):
+    share(url); t = time.time(); wait('كل الصور', 'حصلت مشكلة'); print(f'SHEET READY in {time.time() - t:.0f}s')
+    says('كل الصور', 'دول', 'سجّل دخول', 'حصلت'); tap('حمّل', after=9)
+    sh(f'am start -W -n {P}/.MainActivity --ei tab 1'); time.sleep(3)
+    print('LIST', [t[0] for t in texts() if 'صور' in t[0]][:3], flush=True)
+
 share('https://twitter.com/perrypumas/status/894001459754180609')
 wait('كل الصور'); shot('photos'); tap('حمّل', after=8)
 sh(f'am start -W -n {P}/.MainActivity --ei tab 1'); time.sleep(4); shot('downloads')
 share('https://www.facebook.com/photo/?fbid=10160743390456729')
-wait('سجّل دخول'); shot('login-card'); tap('سجّل دخول', after=10); shot('login-page'); time.sleep(20); shot('login-page-30s'); time.sleep(25); shot('login-page-55s')
-print('LOGIN TEXTS', [t[0][:40] for t in texts() if t[0]][:25], flush=True)
+wait('سجّل دخول'); shot('login-card'); tap('سجّل دخول', after=25); shot('login-page')
 sh('input keyevent 4'); time.sleep(2); shot('after-back')
 tap('انسخ تفاصيل', after=1)
 sh(f'am start -W -n {P}/.MainActivity --ei tab 2'); time.sleep(3)
-sh('input swipe 500 1500 500 500 300'); time.sleep(1.5); shot('settings')
+for _ in range(2): sh('input swipe 500 1700 500 500 300'); time.sleep(1.2)
+shot('settings')

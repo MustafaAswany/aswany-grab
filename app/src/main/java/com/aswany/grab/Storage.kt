@@ -9,6 +9,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
+import android.webkit.WebSettings
 import androidx.core.content.FileProvider
 import java.io.File
 
@@ -16,7 +17,7 @@ import java.io.File
 object Cookies {
     val sites = listOf(
         "Instagram" to "https://www.instagram.com/accounts/login/",
-        "Facebook" to "https://m.facebook.com/login/",
+        "Facebook" to "https://www.facebook.com/login/",
         "YouTube" to "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://m.youtube.com/",
         "Pinterest" to "https://www.pinterest.com/login/",
         "TikTok" to "https://www.tiktok.com/login",
@@ -34,6 +35,20 @@ object Cookies {
         "YouTube" to """(SID|__Secure-3PSID)=(.+)""", "Pinterest" to """(_auth)=(1.*)""",
         "TikTok" to """(sessionid)=(.+)""", "X" to """(auth_token)=(.+)""", "Reddit" to """(reddit_session)=(.+)""",
     )
+
+    /**
+     * The browser name used with Facebook. A login that suddenly shows up in another browser looks stolen to it, and
+     * the engine reads the computer version of the site: so the login page is opened as a computer too, and the engine
+     * keeps the same name from then on.
+     */
+    fun facebookAgent(ctx: Context): String {
+        val prefs = ctx.getSharedPreferences("grab", Context.MODE_PRIVATE)
+        prefs.getString("facebookAgent", null)?.let { return it }
+        val version = runCatching { Regex("""Chrome/(\d+)""").find(WebSettings.getDefaultUserAgent(ctx))?.groupValues?.get(1) }.getOrNull() ?: "155"
+        val agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$version.0.0.0 Safari/537.36"
+        prefs.edit().putString("facebookAgent", agent).apply()
+        return agent
+    }
 
     /** The current login to [site] inside the app's browser, or null. A different value means a new login. */
     fun session(site: String): String? {

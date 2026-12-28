@@ -31,12 +31,7 @@ class LoginTest {
         val site = args.getString("site") ?: return
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         ctx.startActivity(LoginActivity.intent(ctx, site).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-        Thread.sleep(3_000)
-        // Another address for the same page, to compare
-        args.getString("page")?.let { p ->
-            onWeb { w -> args.getString("agent")?.let { w.settings.userAgentString = it.replace('_', ' ') }; w.loadUrl(p) }
-        }
-        Thread.sleep(27_000)
+        Thread.sleep(30_000)
         onWeb { Log.i("GRABTEST", "LOGINPAGE $site ${it.url?.take(100)} webview=${WebView.getCurrentWebViewPackage()?.versionName}") }
         Thread.sleep(6_000)
     }

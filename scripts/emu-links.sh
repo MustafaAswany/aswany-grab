@@ -21,10 +21,8 @@ login() { # name of the picture, site, other options
 
 case "$GITHUB_REF_NAME" in
   *logins*)
-    login 0-Facebook Facebook
-    login 1-fb-php Facebook -e page https://m.facebook.com/login.php
-    login 2-fb-desktop Facebook -e page https://www.facebook.com/login/ -e agent "'Mozilla/5.0_(X11;_Linux_x86_64)_AppleWebKit/537.36_(KHTML,_like_Gecko)_Chrome/143.0.0.0_Safari/537.36'"
-    n=3; for s in ${SITES:-Instagram}; do login "$n-$s" $s; n=$((n + 1)); done
+    # Reddit comes last: its page is known to bring the emulator down
+    n=0; for s in Facebook Instagram YouTube X Pinterest TikTok Reddit; do login "$n-$s" $s; n=$((n + 1)); done
     ;;
   *walk*) python3 scripts/walk-links.py;;
   *) adb shell am instrument -w -e class $P.LinksTest $RUN; python3 scripts/walk-links.py;;

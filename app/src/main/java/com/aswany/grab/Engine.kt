@@ -197,6 +197,7 @@ object Engine {
         s.extractorArgs?.let { addOption("--extractor-args", it) }
         val ck = if (s.cookies) Cookies.copyFor(ctx, site, id) else null
         ck?.let { addOption("--cookies", it.absolutePath) }
+        if (ck != null && site == "Facebook") addOption("--user-agent", Cookies.facebookAgent(ctx))
         return ck
     }
 

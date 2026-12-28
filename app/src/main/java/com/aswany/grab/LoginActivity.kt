@@ -5,9 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.util.Log
 import android.view.ViewGroup
-import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -15,6 +13,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -35,6 +34,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
 
 /**
  * Log in to a site inside a WebView, then export its cookies for yt-dlp. Closes by itself once the site has logged
@@ -56,7 +57,7 @@ class LoginActivity : ComponentActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         super.onCreate(savedInstanceState)
         name = intent.getStringExtra("name") ?: "Instagram"
         val url = Cookies.sites.firstOrNull { it.first == name }?.second ?: run { finish(); return }
@@ -65,6 +66,14 @@ class LoginActivity : ComponentActivity() {
         setContent {
             GrabTheme {
                 var progress by remember { mutableIntStateOf(0) }
+                // The moment the site lets the user in: no need to press anything
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        delay(1000)
+                        val now = Cookies.session(name)
+                        if (now != null && now != before) { delay(1500); done(); break }
+                    }
+                }
                 BackHandler {
                     val w = web
                     if (w != null && w.canGoBack()) w.goBack() else done()
@@ -101,28 +110,18 @@ class LoginActivity : ComponentActivity() {
                                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
-                                settings.userAgentString = settings.userAgentString.replace("; wv", "")
+                                settings.userAgentString = if (name == "Facebook") Cookies.facebookAgent(ctx)
+                                else settings.userAgentString.replace("; wv", "")
                                 CookieManager.getInstance().setAcceptCookie(true)
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                                 webViewClient = object : WebViewClient() {
                                     /** Some sites try to open their own app from here, which only breaks the page. */
                                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean =
                                         request?.url?.scheme?.startsWith("http") != true
-
-                                    override fun onPageFinished(view: WebView?, url: String?) {
-                                        val now = Cookies.session(name)
-                                        if (now != null && now != before) done()
-                                    }
                                 }
                                 webChromeClient = object : WebChromeClient() {
                                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                         progress = newProgress
-                                        Log.i("GRABTEST", "LOGIN progress $newProgress ${view?.url}")
-                                    }
-
-                                    override fun onConsoleMessage(m: ConsoleMessage?): Boolean {
-                                        Log.i("GRABTEST", "LOGIN console ${m?.message()?.take(200)}")
-                                        return true
                                     }
                                 }
                                 loadUrl(url)
