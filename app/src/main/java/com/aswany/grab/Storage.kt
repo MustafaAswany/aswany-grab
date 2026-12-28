@@ -21,18 +21,33 @@ object Cookies {
         "Pinterest" to "https://www.pinterest.com/login/",
         "TikTok" to "https://www.tiktok.com/login",
         "X" to "https://x.com/login",
+        "Reddit" to "https://www.reddit.com/login/",
     )
     private val domains = listOf(
         "instagram.com", "facebook.com", "youtube.com", "google.com",
-        "pinterest.com", "tiktok.com", "x.com", "twitter.com",
+        "pinterest.com", "tiktok.com", "x.com", "twitter.com", "reddit.com",
     )
+
+    /** The cookie that only exists after logging in, for each site. */
+    private val sessions = mapOf(
+        "Instagram" to """(sessionid)=(.+)""", "Facebook" to """(c_user)=(.+)""",
+        "YouTube" to """(SID|__Secure-3PSID)=(.+)""", "Pinterest" to """(_auth)=(1.*)""",
+        "TikTok" to """(sessionid)=(.+)""", "X" to """(auth_token)=(.+)""", "Reddit" to """(reddit_session)=(.+)""",
+    )
+
+    /** The current login to [site] inside the app's browser, or null. A different value means a new login. */
+    fun session(site: String): String? {
+        val name = Regex(sessions[site] ?: return null)
+        val raw = CookieManager.getInstance().getCookie("https://www.${siteDomains[site]!!.first()}") ?: return null
+        return raw.split(";").firstNotNullOfOrNull { name.matchEntire(it.trim())?.groupValues?.get(2) }
+    }
 
     fun file(ctx: Context) = File(ctx.filesDir, "cookies.txt")
 
     private val siteDomains = mapOf(
         "Instagram" to listOf("instagram.com"), "Facebook" to listOf("facebook.com"),
         "YouTube" to listOf("youtube.com", "google.com"), "Pinterest" to listOf("pinterest.com"),
-        "TikTok" to listOf("tiktok.com"), "X" to listOf("x.com", "twitter.com"),
+        "TikTok" to listOf("tiktok.com"), "X" to listOf("x.com", "twitter.com"), "Reddit" to listOf("reddit.com"),
     )
 
     /**
@@ -73,14 +88,10 @@ object Cookies {
     fun loggedInSites(ctx: Context): Set<String> {
         val f = file(ctx)
         if (!f.exists()) return emptySet()
-        val txt = f.readText()
-        return buildSet {
-            if (Regex("""\.instagram\.com\t.*\tsessionid\t""").containsMatchIn(txt)) add("Instagram")
-            if (Regex("""\.facebook\.com\t.*\tc_user\t""").containsMatchIn(txt)) add("Facebook")
-            if (Regex("""\.youtube\.com\t.*\t(SID|__Secure-3PSID)\t""").containsMatchIn(txt)) add("YouTube")
-            if (Regex("""\.pinterest\.com\t.*\t_auth\t1""").containsMatchIn(txt)) add("Pinterest")
-            if (Regex("""\.tiktok\.com\t.*\tsessionid\t""").containsMatchIn(txt)) add("TikTok")
-            if (Regex("""\.x\.com\t.*\tauth_token\t""").containsMatchIn(txt)) add("X")
+        val lines = f.readLines()
+        return sessions.keys.filterTo(HashSet()) { site ->
+            val name = Regex(sessions.getValue(site))
+            lines.any { l -> l.startsWith(".${siteDomains.getValue(site).first()}\t") && name.matches(l.split('\t').takeLast(2).joinToString("=")) }
         }
     }
 

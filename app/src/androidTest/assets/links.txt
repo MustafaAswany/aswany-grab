@@ -16,11 +16,15 @@ ig photos	https://www.instagram.com/p/BqvsDleB3lV/
 ig carousel	https://www.instagram.com/p/BtOvDOfhvRr/
 ig share p	https://www.instagram.com/share/p/BACiUUUYQV
 pin photo	https://www.pinterest.com/pin/858146903966145189/
-pin.it	https://pin.it/Hvt8hgT
+pin 3 photos	https://jp.pinterest.com/pin/858146904010573850/
+pin.it (deleted)	https://pin.it/Hvt8hgT
 pin video	https://www.pinterest.com/pin/664281013778109217/
 x photo	https://x.com/supernaturepics/status/604341487988576256
 x 4 photos	https://twitter.com/perrypumas/status/894001459754180609
+x photo and video	https://x.com/carrotsprout_/status/1577924293023133696
 x video	https://x.com/captainamerica/status/719944021058060289
 reddit gallery	https://www.reddit.com/gallery/hrrh23
 reddit photo	https://www.reddit.com/r/lavaporn/comments/8cqhub/
 tiktok photos	https://www.tiktok.com/@chillezy/photo/7240568259186019630
+soundcloud	https://soundcloud.com/ethmusic/lostin-powers-she-so-heavy
+article picture	https://en.wikipedia.org/wiki/Cairo

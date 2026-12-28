@@ -1,6 +1,9 @@
 package com.aswany.grab
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -37,23 +40,29 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 
-/** Log in to a site inside a WebView, then export its cookies for yt-dlp. */
+/**
+ * Log in to a site inside a WebView, then export its cookies for yt-dlp. Closes by itself once the site has logged
+ * the user in, and answers RESULT_OK if there's a login to use.
+ */
 class LoginActivity : ComponentActivity() {
     private var web: WebView? = null
+    private var name = ""
+    private var before: String? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val url = intent.getStringExtra("url") ?: "https://www.instagram.com/accounts/login/"
-        val name = intent.getStringExtra("name") ?: ""
+        name = intent.getStringExtra("name") ?: "Instagram"
+        val url = Cookies.sites.firstOrNull { it.first == name }?.second ?: run { finish(); return }
+        before = Cookies.session(name)
 
         setContent {
             GrabTheme {
                 var progress by remember { mutableIntStateOf(0) }
                 BackHandler {
                     val w = web
-                    if (w != null && w.canGoBack()) w.goBack() else finish()
+                    if (w != null && w.canGoBack()) w.goBack() else done()
                 }
                 Column(
                     Modifier
@@ -67,7 +76,7 @@ class LoginActivity : ComponentActivity() {
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton({ finish() }) { Icon(Icons.Rounded.Close, null) }
+                        IconButton({ done() }) { Icon(Icons.Rounded.Close, null) }
                         Text("سجّل دخول $name", Modifier.weight(1f), fontWeight = FontWeight.Bold)
                         Button(
                             onClick = { done() },
@@ -88,7 +97,12 @@ class LoginActivity : ComponentActivity() {
                                 settings.userAgentString = settings.userAgentString.replace("; wv", "")
                                 CookieManager.getInstance().setAcceptCookie(true)
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                                webViewClient = WebViewClient()
+                                webViewClient = object : WebViewClient() {
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        val now = Cookies.session(name)
+                                        if (now != null && now != before) done()
+                                    }
+                                }
                                 webChromeClient = object : WebChromeClient() {
                                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                         progress = newProgress
@@ -105,8 +119,13 @@ class LoginActivity : ComponentActivity() {
     }
 
     private fun done() {
-        val n = Cookies.export(this)
-        Toast.makeText(this, if (n > 0) "اتحفظ تسجيل الدخول ✓" else "مفيش تسجيل دخول اتحفظ", Toast.LENGTH_SHORT).show()
+        if (isFinishing) return
+        val logged = Cookies.session(name) != null
+        if (logged) {
+            Cookies.export(this)
+            setResult(Activity.RESULT_OK)
+        }
+        Toast.makeText(this, if (logged) "اتحفظ تسجيل الدخول ✓" else "ماسجّلتش دخول", Toast.LENGTH_SHORT).show()
         finish()
     }
 
@@ -114,5 +133,9 @@ class LoginActivity : ComponentActivity() {
         web?.destroy()
         web = null
         super.onDestroy()
+    }
+
+    companion object {
+        fun intent(ctx: Context, site: String) = Intent(ctx, LoginActivity::class.java).putExtra("name", site)
     }
 }

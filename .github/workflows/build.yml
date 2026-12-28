@@ -25,7 +25,7 @@ jobs:
           gradle-version: '8.14.3'
 
       - name: Bundle the latest engine
-        run: bash scripts/fetch-engine.sh
+        run: bash scripts/fetch-engine.sh && python3 scripts/test-addon.py
 
       - name: Version
         id: ver

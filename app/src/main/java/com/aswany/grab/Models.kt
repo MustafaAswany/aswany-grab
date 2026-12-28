@@ -28,6 +28,8 @@ data class MediaInfo(
     val images: List<ImageItem>,
     val itemCount: Int,
     val thumbHeaders: Map<String, String>,
+    /** How many items the post really has. More than [itemCount] when the site shows the rest only after a login. */
+    val total: Int = itemCount,
     /** Saved analysis: the download starts from it instead of asking the site again. */
     val infoPath: String? = null,
     /** Which way of reaching the site worked (index in Engine.strategies). */
@@ -60,6 +62,8 @@ data class Job(
     val stage: String? = null,
     val speed: Long = 0,
     val detail: String? = null,
+    /** The site to log in to, when that's what the download needs. */
+    val login: String? = null,
     /** How many times this job was started; stops endless resuming. */
     val tries: Int = 0,
 ) {
@@ -75,7 +79,7 @@ data class Job(
         put("status", status.name); put("error", error ?: "")
         put("saved", JSONArray(savedUris)); put("created", created)
         put("infoPath", infoPath ?: ""); put("strategy", strategy); put("quick", quick)
-        put("detail", detail ?: ""); put("tries", tries)
+        put("detail", detail ?: ""); put("login", login ?: ""); put("tries", tries)
         put("images", JSONArray().apply {
             images.forEach { put(JSONObject().put("url", it.url).put("ext", it.ext).put("headers", JSONObject(it.headers))) }
         })
@@ -107,6 +111,7 @@ data class Job(
                 strategy = o.optInt("strategy"),
                 quick = o.optBoolean("quick"),
                 detail = o.optString("detail").ifBlank { null },
+                login = o.optString("login").ifBlank { null },
                 tries = o.optInt("tries"),
             )
         }

@@ -6,70 +6,81 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 
-/** Every kind of link people share, one after the other: what the app finds behind it, and whether the files arrive. */
+/** Every kind of link in assets/links.txt, one after the other: what the app finds behind it, and whether the files arrive. */
 @RunWith(AndroidJUnit4::class)
 class LinksTest {
     private fun log(s: String) = s.chunked(900).forEach { Log.i("GRABTEST", it) }
+    private val inst = InstrumentationRegistry.getInstrumentation()
+    private val ctx = inst.targetContext.applicationContext
 
-    private val links = listOf(
-        "fb share (user)" to "https://www.facebook.com/share/1EaycZr1yC/",
-        "fb reel" to "https://www.facebook.com/reel/1195289147628387",
-        "fb watch" to "https://www.facebook.com/watch/?v=1165557851291824",
-        "fb video post" to "https://www.facebook.com/attn/posts/pfbid0j1Czf2gGDVqeQ8KiMLFm3pWN8GxsQmeRrVhimWDzMuKQoR8r4b1knNsejELmUgyhl",
-        "fb group video" to "https://www.facebook.com/groups/1645456212344334/posts/3737828833107051/",
-        "fb photo" to "https://www.facebook.com/photo/?fbid=10165113568399554&set=t.100064860875397&type=3",
-        "fb photo.php" to "https://www.facebook.com/photo.php?fbid=1156625586261770",
-        "fb photos/ path" to "https://www.facebook.com/Facebook/photos/a.10152716010956729/10152716011076729",
-        "fb post 3 photos" to "https://www.facebook.com/joho.press.jp/posts/pfbid02mfFRpVkErLQxQ8cpD2f1hwXEVsFzK8kfNBKdK2Jndnx6AkmMQZuXhovwDgwvoDNil",
-        "fb permalink photos" to "https://www.facebook.com/permalink.php?story_fbid=pfbid02P6zhg3UN71iAM1kiprstNfZuArXc83n5n1X842kPbsyQU6BdAUacgNsHw3LkmKasl&id=61558212601742",
-        "fb album" to "https://www.facebook.com/media/set/?set=a.10152716010956729&type=3",
-        "ig reel" to "https://www.instagram.com/reel/Chunk8-jurw/",
-        "ig photos" to "https://www.instagram.com/p/BqvsDleB3lV/",
-        "ig photo" to "https://www.instagram.com/p/BtOvDOfhvRr/",
-        "ig carousel video" to "https://www.instagram.com/p/BQ0eAlwhDrw/",
-        "ig share p" to "https://www.instagram.com/share/p/BACiUUUYQV",
-        "ig share reel" to "https://www.instagram.com/share/reel/BARSSL4rTu",
-        "pin photo" to "https://www.pinterest.com/pin/858146903966145189/",
-        "pin.it" to "https://pin.it/Hvt8hgT",
-        "pin video" to "https://www.pinterest.com/pin/664281013778109217/",
-        "x photo" to "https://x.com/supernaturepics/status/604341487988576256",
-        "x video" to "https://x.com/captainamerica/status/719944021058060289",
-        "behance" to "https://www.behance.net/gallery/17386197/A-Short-Story",
-        "reddit gallery" to "https://www.reddit.com/gallery/hrrh23",
-        "soundcloud" to "https://soundcloud.com/ethmusic/lostin-powers-she-so-heavy",
-        "direct photo" to "https://upload.wikimedia.org/wikipedia/commons/a/a9/Example.jpg",
-    )
+    private suspend fun files(info: MediaInfo, kind: Kind, name: String): String {
+        val dir = File(ctx.cacheDir, name).apply { mkdirs() }
+        val job = Job(id = name, url = info.url, title = info.title, thumb = null, height = 480, images = info.images, kind = kind,
+            infoPath = info.infoPath, strategy = info.strategy)
+        val a = System.currentTimeMillis()
+        val r = runCatching { withTimeout(150_000) { if (kind == Kind.IMAGE) Engine.downloadImages(job, dir) { } else Engine.download(ctx, job, dir) { } } }
+        val got = dir.listFiles().orEmpty().sortedBy { it.name }.map { f ->
+            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            if (kind == Kind.IMAGE) BitmapFactory.decodeFile(f.path, o)
+            f.extension + ":" + f.length() / 1024 + "KB" + if (o.outWidth > 0) ":${o.outWidth}x${o.outHeight}" else ""
+        }
+        dir.deleteRecursively()
+        return "$kind ${got.size} files in ${System.currentTimeMillis() - a}ms ${got.take(4)} " +
+            (r.exceptionOrNull()?.let { "ERROR $it ${(it as? GrabException)?.detail?.lines()?.drop(2)?.joinToString(" ")}" } ?: "")
+    }
 
     @Test
     fun everyKind() = runBlocking {
-        val ctx = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         Engine.init(ctx)
         log("engine ${Engine.version(ctx)} app ${BuildConfig.VERSION_NAME}")
-        for ((name, url) in links) {
+        val links = inst.context.assets.open("links.txt").bufferedReader().readLines().filter { '\t' in it }
+        for ((name, url) in links.map { it.split('\t') }) {
             val a = System.currentTimeMillis()
             val r = runCatching { withTimeout(150_000) { Engine.analyze(ctx, url) } }
-            val i = r.getOrNull()
             val t = System.currentTimeMillis() - a
+            val i = r.getOrNull()
             if (i == null) {
-                val e = r.exceptionOrNull()
-                log("LINK FAIL [$name] ${t}ms ${e?.message?.take(90)} || ${(e as? GrabException)?.detail?.lines()?.drop(2)?.joinToString(" ")?.take(500)}")
+                val e = r.exceptionOrNull() as? GrabException
+                log("LINK FAIL [$name] ${t}ms ${e?.kind} login=${e?.login} \"${e?.message ?: r.exceptionOrNull()}\" ${e?.detail?.lines()?.drop(2)?.joinToString(" ")?.take(300)}")
                 continue
             }
-            val dir = File(ctx.cacheDir, "l$a").apply { mkdirs() }
-            val job = Job(id = "l$a", url = url, title = i.title, thumb = null, height = 480, images = i.images,
-                kind = if (i.hasVideo) Kind.VIDEO else if (i.images.isNotEmpty()) Kind.IMAGE else Kind.AUDIO, infoPath = i.infoPath, strategy = i.strategy)
-            val d = runCatching { withTimeout(150_000) { if (job.kind == Kind.IMAGE) Engine.downloadImages(job, dir) { } else Engine.download(ctx, job, dir) { } } }
-            val files = dir.listFiles().orEmpty().sortedBy { it.name }.map { f ->
-                val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                if (job.kind == Kind.IMAGE) BitmapFactory.decodeFile(f.path, o)
-                "${f.extension}:${f.length() / 1024}KB" + if (o.outWidth > 0) ":${o.outWidth}x${o.outHeight}" else ""
-            }
-            log("LINK ${if (d.isSuccess && files.isNotEmpty()) "OK  " else "BAD "} [$name] ${t}+${System.currentTimeMillis() - a - t}ms ${job.kind} heights=${i.heights} images=${i.images.size} title=${i.title.length}ch files=${files.take(6)} ${d.exceptionOrNull()?.let { "$it ${(it as? GrabException)?.detail?.lines()?.drop(2)?.joinToString(" ")}".take(400) } ?: ""}")
+            log("LINK OK [$name] ${t}ms video=${i.hasVideo}${i.heights.take(1)} audio=${i.hasAudio} photos=${i.images.size} items=${i.itemCount}/${i.total} title=${i.title.length} user=${i.uploader?.length}")
+            if (i.hasVideo) log("     " + files(i, Kind.VIDEO, "v$a"))
+            else if (i.hasAudio) log("     " + files(i, Kind.AUDIO, "s$a"))
+            if (i.images.isNotEmpty()) log("     " + files(i, Kind.IMAGE, "p$a"))
         }
         log("DONE links")
+    }
+
+    /** A download that lost its saved analysis (the app was closed for hours): a post that mixes photos with a video. */
+    @Test
+    fun mixedPostFromScratch() = runBlocking {
+        Engine.init(ctx)
+        val info = MediaInfo("https://x.com/carrotsprout_/status/1577924293023133696", "x", null, null, 0, "X", emptyList(), emptyMap(),
+            hasVideo = true, hasAudio = true, images = emptyList(), itemCount = 2, thumbHeaders = emptyMap())
+        log("SCRATCH " + files(info, Kind.VIDEO, "scratch"))
+        // Pictures whose addresses stopped working are asked for again
+        val job = Job(Downloads.newId(), "https://twitter.com/perrypumas/status/894001459754180609", "x", null, Kind.IMAGE,
+            images = List(4) { ImageItem("https://pbs.twimg.com/media/gone$it.jpg", "jpg") })
+        Downloads.enqueue(ctx, job)
+        val end = System.currentTimeMillis() + 90_000
+        while (System.currentTimeMillis() < end && Downloads.get(job.id)?.status in setOf(Status.QUEUED, Status.RUNNING)) Thread.sleep(300)
+        log("RENEWED ${Downloads.get(job.id)?.status} ${Downloads.get(job.id)?.savedUris?.size} ${Downloads.get(job.id)?.detail}")
+    }
+
+    @Test
+    fun reasons() {
+        assertEquals(ErrorKind.LOGIN, Engine.kindOf("ERROR: [facebook+aswany] 1: aswany:login the post is private, or it was removed"))
+        assertEquals(ErrorKind.EMPTY, Engine.kindOf("WARNING: login\nERROR: [facebook+aswany] 1: aswany:empty this post has no photos or videos"))
+        assertEquals(ErrorKind.UNKNOWN, Engine.kindOf("ERROR: [facebook+aswany] 1: aswany:unknown kind of post: X"))
+        assertEquals(ErrorKind.GONE, Engine.kindOf("ERROR: [pinterest:short] a: aswany:gone this pin no longer exists"))
+        assertEquals(ErrorKind.NETWORK, Engine.kindOf("ERROR: Unable to download webpage: The read operation timed out"))
+        assertEquals("Reddit", Engine.siteOf("https://www.reddit.com/r/aww/s/abc"))
+        assertEquals("Facebook", Engine.siteOf("https://fb.watch/abc/"))
     }
 }

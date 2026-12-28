@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -23,10 +24,14 @@ import java.util.UUID
 import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
 
-/** [message] is what the user reads; [detail] is the raw reason, for the "copy details" button. */
-class GrabException(message: String, val detail: String, val kind: ErrorKind) : Exception(message)
+/**
+ * [message] is what the user reads; [detail] is the raw reason, for the "copy details" button.
+ * [login] is the site to log in to, when that may solve it.
+ */
+class GrabException(message: String, val detail: String, val kind: ErrorKind, val login: String? = null) : Exception(message)
 
-enum class ErrorKind { NETWORK, LOGIN, BOT, RATE, GONE, UNSUPPORTED, SPACE, OTHER }
+/** EMPTY: a post without photos or videos. UNKNOWN: a kind of post we don't understand yet. */
+enum class ErrorKind { NETWORK, LOGIN, BOT, RATE, GONE, UNSUPPORTED, SPACE, EMPTY, UNKNOWN, OTHER }
 
 /** Wraps yt-dlp (+ffmpeg) bundled by youtubedl-android. */
 object Engine {
@@ -47,12 +52,22 @@ object Engine {
     private val IMAGE_EXT = setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "avif")
     private const val INFO_MAX_AGE = 90 * 60 * 1000L // media links expire after a few hours
 
+    /** Sites whose posts can be photos. The add-on (assets/addon/aswany.py) finds the ones yt-dlp doesn't list. */
+    private val PHOTO_SITES = setOf("Instagram", "Facebook", "Pinterest", "X", "Reddit", "TikTok")
+
+    /** Ending of a saved analysis that holds the items of one post, not a single video. */
+    private const val ITEMS = "-items.json"
+
+    @Volatile
+    private var addOn: File? = null
+
     suspend fun init(ctx: Context) = withContext(Dispatchers.IO) {
         if (ready) return@withContext
         try {
             runCatching { EngineFiles.ensureInstalled(ctx) }
             YoutubeDL.getInstance().init(ctx)
             FFmpeg.getInstance().init(ctx)
+            addOn = EngineFiles.addOn(ctx)
             ready = true
             _state.value = State.Ready
             runCatching { cleanCache(ctx) }
@@ -176,7 +191,9 @@ object Engine {
     private fun YoutubeDLRequest.common(ctx: Context, s: Strategy, site: String, id: String): File? {
         // The cache keeps YouTube's solved player code; without it every request starts from zero
         addOption("--cache-dir", File(ctx.filesDir, "engine-cache").absolutePath)
-        addOption("--socket-timeout", "15")
+        // Facebook can take more than ten seconds to put a page together
+        addOption("--socket-timeout", if (site == "Facebook") "30" else "15")
+        addOn?.let { addOption("--plugin-dirs", it.absolutePath) }
         s.extractorArgs?.let { addOption("--extractor-args", it) }
         val ck = if (s.cookies) Cookies.copyFor(ctx, site, id) else null
         ck?.let { addOption("--cookies", it.absolutePath) }
@@ -249,15 +266,14 @@ object Engine {
             }
 
             tryAll(from.coerceIn(0, list.size - 1))?.let { return@withContext it }
-            var kind = kindOf(last?.message)
-            if (kind != ErrorKind.NETWORK) {
-                if (siteOf(url) !in setOf("YouTube", "TikTok")) {
-                    scrapeOpenGraph(url)?.let { return@withContext it } // image posts yt-dlp doesn't cover
-                }
+            val kind = kindOf(last?.message)
+            if (kind != ErrorKind.NETWORK && !isSettled(last)) {
+                // A page the engine doesn't know: take the picture it shows when it's shared. Not for the sites it
+                // does know, where that picture is a small copy at best, and often just the site's logo
+                if (siteOf(url) != "YouTube" && siteOf(url) !in PHOTO_SITES) scrapeOpenGraph(url)?.let { return@withContext it }
                 if (kind != ErrorKind.UNSUPPORTED) {
                     onStage("بيحدّث المحرك ويجرّب تاني…")
                     if (updateAfterFailure(ctx)) tryAll(0)?.let { return@withContext it }
-                    kind = kindOf(last?.message)
                 }
             }
             throw failure(ctx, url, last)
@@ -273,22 +289,44 @@ object Engine {
             .addOption("--extractor-retries", "1")
             .addOption("--retries", "2")
             // A long playlist would take minutes; its first video is enough to offer the choices
-            .addOption("--playlist-items", if (playlist) "1" else "1:50")
+            .addOption("--playlist-items", if (playlist) "1" else "1:80")
         // Posts with photos only: return the photos instead of "there is no video"
-        if (site in setOf("Instagram", "Pinterest", "X")) req.addOption("--ignore-no-formats-error")
+        if (site in PHOTO_SITES) req.addOption("--ignore-no-formats-error")
         val ck = req.common(ctx, s, site, id)
         try {
             val out = withTimeoutOrNull(100_000) { run(req, id) } ?: error("timed out: no answer in 100 seconds")
             val start = out.indexOf('{')
             if (start < 0) error("ERROR: empty answer from the engine")
             val text = out.substring(start)
-            val info = parse(url, JSONObject(text))
+            val json = JSONObject(text)
+            val info = parse(url, json)
             if (!info.hasVideo && !info.hasAudio && info.images.isEmpty()) error("ERROR: no media found")
-            val file = File(infoDir(ctx), "$id.json").apply { writeText(text) }
-            return info.copy(infoPath = file.absolutePath, strategy = index, isPlaylist = playlist)
+            val file = if (info.hasVideo || info.hasAudio) saveInfo(ctx, id, json, text, playlist) else null
+            return info.copy(infoPath = file?.absolutePath, strategy = index, isPlaylist = playlist)
         } finally {
             ck?.delete()
         }
+    }
+
+    /**
+     * Keeps the analysis, so the download doesn't have to ask the site again. Of a post with several things in it
+     * only what plays is kept, because yt-dlp stops when it reaches a photo.
+     */
+    private fun saveInfo(ctx: Context, id: String, json: JSONObject, text: String, playlist: Boolean): File {
+        val entries = json.optJSONArray("entries")
+        if (entries == null || playlist) return File(infoDir(ctx), "$id.json").apply { writeText(text) }
+        // Choices made for the analysis. yt-dlp forgets them by itself for a single video, but not for items
+        val old = setOf("requested_formats", "requested_downloads", "requested_subtitles", "requested_entries",
+            "filepath", "_filename", "filename", "original_url", "playlist_autonumber")
+        val plays = JSONArray()
+        for (i in 0 until entries.length()) {
+            val item = entries.optJSONObject(i)?.takeIf { it.playable().isNotEmpty() } ?: continue
+            item.keys().asSequence().filter { it in old || it.startsWith("__") }.toList().forEach { item.remove(it) }
+            plays.put(item)
+        }
+        json.put("entries", plays)
+        json.remove("requested_entries")
+        return File(infoDir(ctx), id + ITEMS).apply { writeText(json.toString()) }
     }
 
     private fun isPlaylistUrl(url: String): Boolean {
@@ -319,7 +357,21 @@ object Engine {
         return if (w > 0 && h > 0) minOf(w, h) else h
     }
 
+    private fun JSONObject.formats(): List<JSONObject> {
+        val list = optJSONArray("formats")
+        return if (list != null && list.length() > 0) (0 until list.length()).mapNotNull { list.optJSONObject(it) }
+        else if (str("url") != null) listOf(this) else emptyList()
+    }
+
+    private fun JSONObject.isImage() = str("ext")?.lowercase() in IMAGE_EXT
+
+    /** The formats that are video or sound, without pictures and storyboards. */
+    private fun JSONObject.playable() = formats().filter {
+        !it.isImage() && it.str("ext")?.lowercase() != "mhtml" && (it.str("vcodec") != "none" || it.str("acodec") != "none")
+    }
+
     private fun parse(url: String, json: JSONObject): MediaInfo {
+        val site = siteOf(url)
         val entries = json.optJSONArray("entries")
         val items = if (entries != null && entries.length() > 0)
             (0 until entries.length()).mapNotNull { entries.optJSONObject(it) }
@@ -336,19 +388,9 @@ object Engine {
         for (item in items) {
             var itemVideo = false
             var itemAudio = false
-            var bestImage: JSONObject? = null
-            val list = item.optJSONArray("formats")
-            val formats = if (list != null && list.length() > 0) (0 until list.length()).mapNotNull { list.optJSONObject(it) }
-            else if (item.str("url") != null) listOf(item) else emptyList()
-            for (f in formats) {
-                val ext = f.str("ext")?.lowercase() ?: ""
+            for (f in item.playable()) {
                 val v = f.str("vcodec")
                 val a = f.str("acodec")
-                if (ext in IMAGE_EXT) {
-                    if (bestImage == null || f.optInt("width") > bestImage.optInt("width")) bestImage = f
-                    continue
-                }
-                if (ext == "mhtml") continue // storyboards
                 val h = f.quality()
                 if (v != "none") {
                     itemVideo = true
@@ -368,19 +410,21 @@ object Engine {
             if (itemVideo) hasVideo = true
             if (itemAudio) hasAudio = true
             if (!itemVideo && !itemAudio) {
-                val u = bestImage?.str("url")
-                if (u != null) images += ImageItem(u, bestImage!!.str("ext") ?: "jpg", bestImage.headers())
-                else {
-                    // A photo inside a post: yt-dlp lists it as thumbnails, sorted from worst to best
+                val file = item.formats().filter { it.isImage() }.maxByOrNull { it.optInt("width") }
+                val u = file?.str("url")
+                if (u != null) images += ImageItem(u, file.str("ext") ?: "jpg", file.headers())
+                // Otherwise it's either a photo, or a video that didn't come: never pass off its cover as the content
+                else if (item.str("media_type") == "photo" || site == "Instagram" || site == "Pinterest") {
+                    // Thumbnails are sorted from worst to best
                     val th = item.optJSONArray("thumbnails")
                     val best = th?.takeIf { it.length() > 0 }?.optJSONObject(th.length() - 1)?.str("url") ?: item.str("thumbnail")
-                    if (best != null) images += ImageItem(best, "jpg")
+                    if (best != null) images += ImageItem(best, best.substringBefore('?').substringAfterLast('.').lowercase().takeIf { it in IMAGE_EXT } ?: "jpg")
                 }
             }
         }
 
         val sizes = sizeVideo.mapValues { (h, v) -> if (v > 0 && h in silent) v + bestAudioSize else v }
-        val count = json.optInt("playlist_count", 0).takeIf { it > 0 } ?: items.size
+        val listed = json.optInt("playlist_count", 0)
         return MediaInfo(
             url = url,
             title = json.str("title") ?: items.firstNotNullOfOrNull { it.str("title") }
@@ -388,13 +432,14 @@ object Engine {
             uploader = json.str("uploader") ?: json.str("channel"),
             thumbnail = json.str("thumbnail") ?: items.firstNotNullOfOrNull { it.str("thumbnail") },
             duration = json.optDouble("duration", 0.0).let { if (it.isNaN()) 0 else it.toInt() },
-            site = siteOf(url).ifBlank { json.str("extractor_key") ?: "" },
+            site = site.ifBlank { json.str("extractor_key") ?: "" },
             heights = heights.toList(),
             sizeByHeight = sizes,
             hasVideo = hasVideo,
             hasAudio = hasAudio,
             images = images,
-            itemCount = count,
+            itemCount = if (isPlaylistUrl(url) && listed > 0) listed else items.size,
+            total = if (site == "Facebook") maxOf(listed, items.size) else items.size,
             thumbHeaders = json.headers(),
         )
     }
@@ -408,6 +453,7 @@ object Engine {
             "pin" in host -> "Pinterest"
             "tiktok" in host -> "TikTok"
             "twitter" in host || host == "x.com" -> "X"
+            "reddit" in host || host == "redd.it" -> "Reddit"
             else -> host
         }
     }
@@ -419,6 +465,8 @@ object Engine {
         c.setRequestProperty("User-Agent", "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)")
         c.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
         val html = c.inputStream.bufferedReader().use { it.readText() }
+        // Links to things that were deleted often lead to the site's home page
+        if (c.url.path.trim('/').isEmpty() && URL(url).path.trim('/').isNotEmpty()) return@runCatching null
         fun meta(prop: String): String? {
             val r1 = Regex("""<meta[^>]+(?:property|name)=["']$prop["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
             val r2 = Regex("""<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']$prop["']""", RegexOption.IGNORE_CASE)
@@ -439,11 +487,22 @@ object Engine {
 
     // ---------------------------------------------------------------- errors
 
+    /** The add-on is sure about the reason: a newer engine or another way won't change it. */
+    private fun isSettled(e: Throwable?) = "aswany:" in e?.message.orEmpty()
+
     fun kindOf(raw: String?): ErrorKind {
         // Warnings are there for the "copy details" text; only the errors decide what went wrong
         val errors = raw.orEmpty().lines().filter { it.trimStart().startsWith("ERROR") }
         val m = (if (errors.isEmpty()) raw.orEmpty() else errors.joinToString("\n")).lowercase()
         fun has(vararg w: String) = w.any { it in m }
+        Regex("""aswany:(\w+)""").find(m)?.let {
+            return when (it.groupValues[1]) {
+                "login" -> ErrorKind.LOGIN
+                "empty" -> ErrorKind.EMPTY
+                "unknown" -> ErrorKind.UNKNOWN
+                else -> ErrorKind.GONE
+            }
+        }
         return when {
             has("no space left", "enospc") -> ErrorKind.SPACE
             has("confirm you're not a bot", "confirm you’re not a bot", "ip is likely being blocked") -> ErrorKind.BOT
@@ -469,20 +528,26 @@ object Engine {
         val kind = kindOf(raw)
         val site = siteOf(url)
         val logged = site in Cookies.loggedInSites(ctx)
+        val canLogIn = Cookies.sites.any { it.first == site }
         val msg = when (kind) {
             ErrorKind.NETWORK -> if (isOnline(ctx)) "$site مش بيرد أو النت ضعيف. جرّب تاني كمان شوية." else "مفيش إنترنت دلوقتي."
-            ErrorKind.LOGIN -> if (logged) "المحتوى ده خاص، أو تسجيل دخولك لـ $site خلص. سجّل دخول تاني من الإعدادات."
-            else "المحتوى ده محتاج تسجيل دخول لـ $site. سجّل من الإعدادات ← تسجيل الدخول للمواقع، وجرّب تاني."
-            ErrorKind.BOT -> "يوتيوب طالب يتأكد إنك مش روبوت. بدّل بين الواي فاي والداتا وجرّب تاني، أو سجّل دخول YouTube من الإعدادات."
+            ErrorKind.LOGIN -> when {
+                logged -> "حسابك على $site مش شايف المحتوى ده (خاص أو اتمسح)، أو تسجيل دخولك خلص. سجّل دخول تاني وجرّب."
+                canLogIn -> "$site مش بيعرض المحتوى ده غير بتسجيل دخول. سجّل مرة واحدة وهيكمّل لوحده."
+                else -> "$site مش بيعرض المحتوى ده غير للي مسجّل دخول."
+            }
+            ErrorKind.BOT -> "يوتيوب طالب يتأكد إنك مش روبوت. بدّل بين الواي فاي والداتا وجرّب تاني، أو سجّل دخول."
             ErrorKind.RATE -> "$site موقّف الطلبات من النت بتاعك مؤقتًا. استنى شوية، أو بدّل بين الواي فاي والداتا."
             ErrorKind.GONE -> "المحتوى ده اتمسح أو مش متاح في بلدك."
             ErrorKind.UNSUPPORTED -> "اللينك ده مش لفيديو أو صورة أعرف أحمّلها."
             ErrorKind.SPACE -> "مفيش مساحة كفاية على الموبايل."
+            ErrorKind.EMPTY -> "البوست ده كلام بس، مفيهوش صور ولا فيديو."
+            ErrorKind.UNKNOWN -> "نوع البوست ده لسه مش مدعوم. دوس \"انسخ تفاصيل المشكلة\" وابعتها عشان يتضاف."
             ErrorKind.OTHER -> "معرفتش أجيب المحتوى ده من $site، مع إني جرّبت كل الطرق وآخر إصدار من المحرك."
         }
         val detail = "Aswany Downloader ${BuildConfig.VERSION_NAME} · engine ${version(ctx)}\n$url\n${line.take(700)}" +
             raw.lines().firstOrNull { "The info failed to download" in it }?.let { "\n" + it.take(400) }.orEmpty()
-        return GrabException(msg, detail, kind)
+        return GrabException(msg, detail, kind, site.takeIf { canLogIn && (kind == ErrorKind.LOGIN || kind == ErrorKind.BOT) })
     }
 
     // ---------------------------------------------------------------- download
@@ -505,11 +570,17 @@ object Engine {
             var tried = 0
             var updated = false
             while (true) {
-                val e = runCatching { downloadOnce(ctx, job, dir, list[strategy], info, onTick) }.exceptionOrNull() ?: break
+                val e = runCatching {
+                    // A post can mix photos with videos, and only a fresh analysis tells them apart
+                    if (info == null && siteOf(job.url) in PHOTO_SITES) {
+                        info = File(analyzeOnce(ctx, job.url, list[strategy], strategy).infoPath ?: error("ERROR: no media found"))
+                    }
+                    downloadOnce(ctx, job, dir, list[strategy], info, onTick)
+                }.exceptionOrNull() ?: break
                 if (e is CancellationException) throw e
                 if (e is YoutubeDL.CanceledException || isCanceled()) throw YoutubeDL.CanceledException()
                 when (kindOf(e.message)) {
-                    ErrorKind.SPACE, ErrorKind.UNSUPPORTED -> throw failure(ctx, job.url, e)
+                    ErrorKind.SPACE, ErrorKind.UNSUPPORTED, ErrorKind.EMPTY, ErrorKind.UNKNOWN -> throw failure(ctx, job.url, e)
                     ErrorKind.NETWORK -> if (drops++ < 5) {
                         // Partial files stay in place, so it continues from where it stopped
                         onTick(Tick(-1f, stage = "النت قطع، مستني يرجع…"))
@@ -526,7 +597,7 @@ object Engine {
                 if (tried < list.size) {
                     onTick(Tick(-1f, stage = "بيجرّب طريقة تانية…"))
                     strategy = (strategy + 1) % list.size
-                } else if (!updated) {
+                } else if (!updated && !isSettled(e)) {
                     updated = true
                     onTick(Tick(-1f, stage = "بيحدّث المحرك ويجرّب تاني…"))
                     val fresh = updateAfterFailure(ctx)
@@ -542,6 +613,8 @@ object Engine {
         // With --load-info-json yt-dlp skips asking the site again, and re-asks by itself if the links expired
         val req = if (info != null) YoutubeDLRequest(emptyList()).addOption("--load-info-json", info.absolutePath)
         else YoutubeDLRequest(job.url)
+        // Without this yt-dlp throws away the items of the post, and asks the site for them again
+        if (info?.name?.endsWith(ITEMS) == true) req.addOption("--no-clean-info-json")
         req.addOption("--no-playlist")
             .addOption("--no-mtime")
             .addOption("--newline")

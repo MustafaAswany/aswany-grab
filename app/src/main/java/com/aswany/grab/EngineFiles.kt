@@ -54,6 +54,22 @@ object EngineFiles {
         swap(ctx, dir)?.deleteRecursively()
     }
 
+    /**
+     * Our add-on for yt-dlp, which finds the photos of posts: the folder to give as --plugin-dirs. It's rewritten
+     * when an app update brings a newer copy; engine updates don't touch it.
+     */
+    fun addOn(ctx: Context): File? = runCatching {
+        val dir = File(ctx.noBackupFilesDir, "youtubedl-android/addon")
+        val file = File(dir, "aswany/yt_dlp_plugins/extractor/aswany.py")
+        val ours = ctx.assets.open("addon/aswany.py").use { it.readBytes() }
+        if (!file.exists() || !file.readBytes().contentEquals(ours)) {
+            file.parentFile?.mkdirs()
+            val tmp = File(dir, "new").apply { writeBytes(ours) }
+            if (!tmp.renameTo(file)) error("couldn't write the add-on")
+        }
+        dir
+    }.getOrNull()
+
     fun unpack(ctx: Context, bytes: ByteArray): File {
         // The file is "#!/usr/bin/env python3\n" followed by a normal zip
         var start = 0

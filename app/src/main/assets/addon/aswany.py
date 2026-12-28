@@ -5,10 +5,12 @@ yt-dlp looks for videos: a post that is only pictures ends with "no video found"
 loses its pictures. The classes here add the pictures, at full size, for the sites people share the most.
 
 Every photo is returned as an item with no formats, media_type "photo", and its address in "thumbnails".
+When the reason of a failure is certain, the error starts with "aswany:<reason>", which Engine.kt turns into a message.
 If a newer engine changes something this file needs, yt-dlp reports it and carries on without the add-on.
 """
 import json
 import re
+import time
 import urllib.parse
 
 from yt_dlp.extractor.common import InfoExtractor
@@ -20,6 +22,7 @@ from yt_dlp.extractor.twitter import TwitterIE
 from yt_dlp.utils import ExtractorError, int_or_none, parse_qs, traverse_obj, unescapeHTML, url_or_none
 
 MAX_PHOTOS = 60
+PATIENCE = 45  # seconds for collecting the rest of a long album
 
 
 # ------------------------------------------------------------------ shared
@@ -36,6 +39,11 @@ def walk(data, skip=()):
                 if isinstance(v, (dict, list)) and not any(s in k for s in skip))
         elif isinstance(cur, list):
             stack.extend(v for v in reversed(cur) if isinstance(v, (dict, list)))
+
+
+def settled(reason, why):
+    """An error that another try or a newer engine won't change: login, empty, unknown or gone."""
+    return ExtractorError(f'aswany:{reason} {why}', expected=True)
 
 
 def photo_item(pid, url, width=None, height=None, **info):
@@ -81,11 +89,17 @@ OTHERS = ('comment', 'feedback', 'actors', 'owner', 'profile', 'ufi')
 LOGIN = r'/(?:login|checkpoint)\b'
 
 
+# Pages that came along with a share link: Facebook takes seconds to build one, so it isn't asked for twice
+KEPT = {}
+
+
 def fb_open(ie, url, pid, note):
-    """A page's data. Raises when Facebook asks for a login instead of showing the page."""
-    page, urlh = ie._download_webpage_handle(url, pid, note)
-    if re.match(LOGIN, urllib.parse.urlparse(urlh.url).path):
-        raise ExtractorError('login required: Facebook shows this only to logged-in users', expected=True)
+    """A page and its data. Raises when Facebook asks for a login instead of showing the page."""
+    page = KEPT.pop(url, None)
+    if page is None:
+        page, urlh = ie._download_webpage_handle(url, pid, note)
+        if re.match(LOGIN, urllib.parse.urlparse(urlh.url).path):
+            raise settled('login', 'Facebook shows this only to logged-in users')
     return page, fb_data(page)
 
 
@@ -215,7 +229,7 @@ def fb_photo_page(ie, pid, set_id=None):
     if not best:
         if 'CometErrorRoot.react' in page:
             raise ExtractorError('HTTP Error 429: Facebook is limiting requests for now', expected=True)
-        raise ExtractorError('login required: the photo is private, or it was removed', expected=True)
+        raise settled('login', 'the photo is private, or it was removed')
     return best, fb_first(data, 'nextMediaAfterNodeId', 'id', {str}), data
 
 
@@ -223,9 +237,10 @@ def fb_rest(ie, photos, set_id, count):
     """A post's page lists its first photos only. The others are reached one from the other."""
     if not set_id or not photos or count <= len(photos):
         return photos
+    until = time.time() + PATIENCE
     try:
         following = fb_photo_page(ie, list(photos)[-1], set_id)[1]
-        while following and following not in photos and len(photos) < min(count, MAX_PHOTOS):
+        while following and following not in photos and len(photos) < min(count, MAX_PHOTOS) and time.time() < until:
             picture, after, _ = fb_photo_page(ie, following, set_id)
             photos[following], following = picture, after
     except ExtractorError as e:
@@ -242,6 +257,8 @@ class _AswanyFacebookIE(FacebookIE, plugin_name='aswany'):
 
     def _download_webpage(self, url_or_request, video_id, *args, **kwargs):
         page, self._page = self._page, None
+        if page is None and isinstance(url_or_request, str):
+            page = KEPT.pop(url_or_request, None)
         return page if page is not None else super()._download_webpage(url_or_request, video_id, *args, **kwargs)
 
     def _with_page(self, url, page):
@@ -273,12 +290,12 @@ class _AswanyFacebookIE(FacebookIE, plugin_name='aswany'):
             k: len(v) if isinstance(v, dict) else v for k, v in (post or {}).items() if k not in ('text', 'user', 'number')}))
         if not post:
             if any(w in page for w in ("This content isn't available", 'CometErrorRoot.react', 'login_form')):
-                raise ExtractorError('login required: the post is private, or it was removed', expected=True)
+                raise settled('login', 'the post is private, or it was removed')
             return self._with_page(url, page)
         if not post['videos'] and not post['photos']:
             if post['kinds']:
-                raise ExtractorError(f'unknown kind of post: {", ".join(post["kinds"])}', expected=True)
-            raise ExtractorError('nothing to download: this post has no photos or videos', expected=True)
+                raise settled('unknown', f'kind of post: {", ".join(post["kinds"])}')
+            raise settled('empty', 'this post has no photos or videos')
 
         videos = []
         if post['videos']:
@@ -325,7 +342,7 @@ class AswanyFacebookAlbumIE(InfoExtractor):
                     ids += [str(n['id']) for n in walk(obj['mediaset'], OTHERS) if kind_of(n) == 'Photo' and n.get('id')]
         ids = list(dict.fromkeys(ids))
         if not ids:
-            raise ExtractorError('login required: the album is private, or it was removed', expected=True)
+            raise settled('login', 'the album is private, or it was removed')
         photos = {ids[0]: fb_photo_page(self, ids[0], set_id)[0]}
         photos = fb_rest(self, photos, set_id, MAX_PHOTOS)
         return as_post(self, set_id, fb_items(photos), fb_first(data, 'mediaset', 'title', 'text', {str}),
@@ -334,30 +351,38 @@ class AswanyFacebookAlbumIE(InfoExtractor):
 
 class AswanyFacebookShareIE(InfoExtractor):
     IE_NAME = 'facebook:share'
-    _VALID_URL = r'https?://(?:(?:[\w-]+\.)?facebook\.com/share|fb\.watch|fb\.me)/(?:\w/)?(?P<id>[\w-]+)'
+    _VALID_URL = r'''(?x)https?://(?:
+        (?:(?:[\w-]+\.)?facebook\.com/share|fb\.watch|fb\.me)/(?:\w/)?(?P<id>[\w-]+)|
+        (?:[\w-]+\.)?facebook\.com/groups/[^/?\#]+/?\?(?:[^\#]*?&)?multi_permalinks=(?P<post>\d+)
+    )'''
 
     def _real_extract(self, url):
-        share_id = self._match_id(url)
-        urlh = self._request_webpage(url, share_id, 'Following the link')
-        real = urlh.url
-        if self.suitable(real):  # not a redirect: the address is inside the page
-            page = self._webpage_read_content(urlh, url, share_id)
-            real = unescapeHTML(self._search_regex(
+        share_id, page, real = self._match_valid_url(url).group('id'), None, url
+        if share_id:
+            page, urlh = self._download_webpage_handle(url, share_id, 'Following the link')
+            real = urlh.url
+        if self.suitable(real) and page:  # not a redirect: the address is inside the page
+            real, page = unescapeHTML(self._search_regex(
                 (r'<link[^>]+rel="canonical"[^>]+href="([^"]+)"', r'<meta[^>]+property="og:url"[^>]+content="([^"]+)"'),
-                page, 'post address', default='')) or real
+                page, 'post address', default='')) or real, None
         parsed = urllib.parse.urlparse(real)
         if re.match(LOGIN, parsed.path):
+            page = None
             behind = traverse_obj(parse_qs(real), ('next', 0, {url_or_none})) or ''
             if 'facebook.com/' in behind:  # the login page says where the link goes, and that page may be public
-                real = behind
-                parsed = urllib.parse.urlparse(real)
-        if self.suitable(real) or re.match(LOGIN, parsed.path):
-            raise ExtractorError('login required: Facebook shows this only to logged-in users', expected=True)
+                parsed = urllib.parse.urlparse(behind)
+        query = dict(urllib.parse.parse_qsl(parsed.query))
+        path = parsed.path
+        if query.get('multi_permalinks'):
+            path = f'{path.rstrip("/")}/permalink/{query["multi_permalinks"].split(",")[0]}/'
         # Only what identifies the post; the rest is tracking
-        query = [(k, v) for k, v in urllib.parse.parse_qsl(parsed.query)
-                 if k in ('v', 'fbid', 'set', 'story_fbid', 'id', 'video_id', 'multi_permalinks')]
-        clean = parsed._replace(query=urllib.parse.urlencode(query), fragment='').geturl()
-        self.to_screen(f'{share_id}: {clean}')
+        keep = {k: v for k, v in query.items() if k in ('v', 'fbid', 'set', 'story_fbid', 'id', 'video_id')}
+        clean = parsed._replace(path=path, query=urllib.parse.urlencode(keep), fragment='').geturl()
+        if self.suitable(clean) or re.match(LOGIN, path):
+            raise settled('login', 'Facebook shows this only to logged-in users')
+        if page:
+            KEPT[clean] = page
+        self.to_screen(f'It is {clean}')
         return self.url_result(clean)
 
 
@@ -425,7 +450,7 @@ class _AswanyRedditIE(RedditIE, plugin_name='aswany'):
         if items:
             return as_post(self, post.get('id') or 'post', items, post.get('title'), post.get('author'), post.get('selftext'))
         if info is None:
-            raise ExtractorError('nothing to download: this post has no photos or videos', expected=True)
+            raise settled('empty', 'this post has no photos or videos')
         return info
 
 
@@ -464,6 +489,21 @@ class _AswanyPinterestIE(PinterestIE, plugin_name='aswany'):
                 'title': info.get('title') or one_line(info.get('description')) or f'Pin {info["id"]}'}
 
 
+class AswanyPinItIE(InfoExtractor):
+    IE_NAME = 'pinterest:short'
+    _VALID_URL = r'https?://(?:www\.)?pin\.it/(?P<id>\w+)'
+
+    def _real_extract(self, url):
+        short = self._match_id(url)
+        real = self._request_webpage(url, short, 'Following the link').url
+        pin = re.search(r'/pin/(?:[\w-]+--)?(\d+)', real)
+        if pin:
+            return self.url_result(f'https://www.pinterest.com/pin/{pin[1]}/')
+        if urllib.parse.urlparse(real).path in ('', '/') or self.suitable(real):  # sent to the home page
+            raise settled('gone', 'this pin no longer exists')
+        return self.url_result(real)
+
+
 # ------------------------------------------------------------------ TikTok
 
 class AswanyTikTokPhotoIE(TikTokIE):
@@ -480,7 +520,7 @@ class AswanyTikTokPhotoIE(TikTokIE):
             if pic:
                 items.append(photo_item(f'{pid}-{n}', pic, img.get('imageWidth'), img.get('imageHeight')))
         if not items:
-            raise ExtractorError(f'TikTok did not return this post (status {status}); login required if it is private', expected=True)
+            raise ExtractorError(f'TikTok did not return this post (status {status}). It may be private: log in and try again', expected=True)
         title = one_line(data.get('desc')) or f'TikTok {pid}'
         song = traverse_obj(data, ('music', 'playUrl', {url_or_none}))
         if song:

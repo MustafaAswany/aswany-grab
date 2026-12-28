@@ -126,9 +126,9 @@ class Facebook(unittest.TestCase):
             'media': {'__typename': 'GenericAttachmentMedia', 'card_image': {'uri': 'https://external.x/all-in-one'}},
             'subattachments': [card(n) for n in range(10)]}}}]
         share = 'https://www.facebook.com/share/1EaycZr1yC/'
-        info, ydl = look(share, {share: (POST + '/?rdid=abc&share_url=x', ''), POST: fb(story('30375072258743405', att))})
+        info, ydl = look(share, {share: (POST + '/?rdid=abc&share_url=x', fb(story('30375072258743405', att)))})
         self.assertEqual(pictures(info), [f'{n}?stp=dst-jpg_p720x720_q75' for n in range(10)])
-        self.assertNotIn('rdid', ydl.asked[-1])
+        self.assertEqual(ydl.asked, [share])  # the page that came with the link is enough
 
     def test_ad_with_video_cards(self):
         att = [{'styles': {'__typename': 'StoryAttachmentMultiShareStyleRenderer', 'attachment': {
@@ -181,18 +181,30 @@ class Facebook(unittest.TestCase):
             'https://www.facebook.com/media/set/': page, p + '1': photo_page(1, 2), p + '2': photo_page(2, 1)})
         self.assertEqual((pictures(info), info['title']), (['1-big.jpg', '2-big.jpg'], 'Trip'))
 
+    def test_share_links(self):
+        share, watch = 'https://www.facebook.com/share/v/1abC-d/', 'https://www.facebook.com/watch/?v=800'
+        page = fb({'video': video(800)})
+        info, ydl = look(share, {share: (watch + '&rdid=x', page)})
+        self.assertEqual((info['formats'][0]['url'], ydl.asked), ('https://video.x/800.mp4', [share]))
+        info, _ = look(share, {share: ('https://www.facebook.com/login/?next=https%3A%2F%2Fwww.facebook.com%2Fsomepage%2Fposts%2F30375072258743405%2F', 'x'),
+                               POST: fb(story('30375072258743405', album([1])))})
+        self.assertEqual(pictures(info), ['1-big.jpg'])
+        group = 'https://www.facebook.com/groups/12345/'
+        info, _ = look(group + '?multi_permalinks=678&hoisted=1', {group + 'permalink/678/': fb(story('678', album([4])))})
+        self.assertEqual(pictures(info), ['4-big.jpg'])
+
     def fails(self, url, pages, words):
         with self.assertRaises(yt_dlp.utils.DownloadError) as e:
             look(url, pages)
         self.assertIn(words, str(e.exception))
 
     def test_says_why(self):
-        self.fails(POST, {POST: LOGIN}, 'login required')
-        self.fails(POST, {POST: fb({'x': 1}, extra='"title":"This content isn\'t available right now"')}, 'login required')
-        self.fails(POST, {POST: fb(story('30375072258743405', []))}, 'nothing to download')
+        self.fails(POST, {POST: LOGIN}, 'aswany:login')
+        self.fails(POST, {POST: fb({'x': 1}, extra='"title":"This content isn\'t available right now"')}, 'aswany:login')
+        self.fails(POST, {POST: fb(story('30375072258743405', []))}, 'aswany:empty')
         odd = [{'styles': {'__typename': 'StoryAttachmentSomethingNewRenderer', 'attachment': {}}}]
-        self.fails(POST, {POST: fb(story('30375072258743405', odd))}, 'StoryAttachmentSomethingNewRenderer')
-        self.fails('https://www.facebook.com/share/p/abc/', {'https://www.facebook.com/share/': LOGIN}, 'login required')
+        self.fails(POST, {POST: fb(story('30375072258743405', odd))}, 'aswany:unknown kind of post: StoryAttachmentSomethingNewRenderer')
+        self.fails('https://www.facebook.com/share/p/abc/', {'https://www.facebook.com/share/': LOGIN}, 'aswany:login')
 
 
 class Others(unittest.TestCase):
@@ -236,6 +248,15 @@ class Others(unittest.TestCase):
         self.assertEqual(pictures(info), ['x.jpg', 'y.jpg', 'z.jpg'])
         info, _ = look(url, {api: pin(videos={'video_list': {'V_720P': {'url': 'https://v.pinimg.com/a.mp4', 'width': 720, 'height': 1280}}})})
         self.assertEqual(info['formats'][0]['url'], 'https://v.pinimg.com/a.mp4')
+
+    def test_pin_it(self):
+        short, api = 'https://pin.it/abc12', 'https://www.pinterest.com/resource/PinResource/'
+        pin = json.dumps({'resource_response': {'data': {'id': '5', 'title': 'Pin', 'images': {'orig': {'url': 'https://i.pinimg.com/originals/a.jpg'}}}}})
+        info, _ = look(short, {short: ('https://www.pinterest.com/pin/5/sent/?invite_code=1', ''), api: pin})
+        self.assertEqual(info['thumbnails'][-1]['url'], 'https://i.pinimg.com/originals/a.jpg')
+        with self.assertRaises(yt_dlp.utils.DownloadError) as e:
+            look(short, {short: ('https://www.pinterest.com/?show_error=true', '')})
+        self.assertIn('aswany:gone', str(e.exception))
 
     def test_tiktok_photos_with_song(self):
         post = {'id': '7', 'desc': 'Trip', 'author': {'uniqueId': 'me'}, 'music': {'playUrl': 'https://v.tiktok.x/song.mp3'},
