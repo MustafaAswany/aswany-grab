@@ -170,7 +170,7 @@ def fb_media(attachments):
                 videos.setdefault(str(n['id']), n)
             continue
         real = [n for kind, n in nodes if kind == 'Photo' and n.get('id')]
-        for pid, n in [(str(n['id']), n) for n in real] or [(f'card-{number}', n) for _, n in nodes]:
+        for pid, n in [(str(n['id']), n) for n in real] or [(f'card-{number}', n) for kind, n in nodes if kind != 'Video']:
             image = fb_image(n)
             if image and (pid not in photos or image['area'] > photos[pid]['area']):
                 photos[pid] = image
@@ -195,7 +195,7 @@ def fb_post(data, post_id):
             photos, videos = fb_media(att)
             names = [n['__typename'] for n in walk(att, OTHERS) if str(n.get('__typename')).endswith('Renderer')]
             posts.append({
-                'number': str(obj.get('post_id') or ''), 'photos': photos, 'videos': videos, 'kinds': list(dict.fromkeys(names)),
+                'number': str(obj.get('post_id') or ''), 'parts': len(list(fb_parts(att))), 'photos': photos, 'videos': videos, 'kinds': list(dict.fromkeys(names)),
                 'known': post_id == str(obj.get('post_id')) or any(
                     post_id in str(obj.get(k)) for k in ('wwwURL', 'permalink_url', 'url')),
                 'count': max((int_or_none(traverse_obj(n, ('all_subattachments', 'count'))) or 0 for n in walk(att, OTHERS)), default=0),
@@ -273,14 +273,13 @@ class _AswanyFacebookIE(FacebookIE, plugin_name='aswany'):
 
     def _clip(self, vid, node):
         """A video from a place where yt-dlp doesn't look, like the cards of an ad: shown to it as a page of its own."""
+        info = {}
         block = {'require': [['RelayPrefetchedStreamCache', 'next', [], ['', {'__bbox': {'result': {'data': {'video': node}}}}]]]}
         try:
             info = self._with_page(f'{FB}/watch/?v={vid}', f'<script type="application/json" data-sjs>{json.dumps(block)}</script>')
-            if info.get('formats'):
-                return {**info, 'id': vid}
         except ExtractorError as e:
             self.write_debug(f'video {vid}: {e}')
-        return self.url_result(f'{FB}/watch/?v={vid}', FacebookIE, vid)
+        return {**info, 'id': vid} if info.get('formats') else None
 
     def _real_extract(self, url):
         if not re.search(r'/posts/|/permalink|story_fbid=|/groups/', url):
@@ -305,8 +304,12 @@ class _AswanyFacebookIE(FacebookIE, plugin_name='aswany'):
                 videos = videos_of(self._with_page(url, page))
             except ExtractorError:
                 videos = []
-            if len(videos) < len(post['videos']):
-                videos = [self._clip(vid, node) for vid, node in post['videos'].items()]
+            if not videos or post['parts'] > 1:
+                have = {str(v.get('id')) for v in videos}
+                videos += filter(None, (self._clip(vid, node) for vid, node in post['videos'].items() if vid not in have))
+            if not videos and not post['photos']:
+                vid = next(iter(post['videos']))
+                return self.url_result(f'{FB}/watch/?v={vid}', FacebookIE, vid)
             if not post['photos']:
                 return videos[0] if len(videos) == 1 else as_post(self, pid, videos, post['text'], post['user'], post['text'])
         photos = fb_rest(self, post['photos'], post['set'], post['count'])
@@ -413,7 +416,12 @@ class _AswanyTwitterIE(TwitterIE, plugin_name='aswany'):
                 traverse_obj(m, ('original_info', 'width')), traverse_obj(m, ('original_info', 'height'))))
         if not items:
             return super()._real_extract(url)
-        videos = videos_of(super()._real_extract(url)) if len(items) < len(media) else []
+        videos = []
+        if len(items) < len(media):
+            try:
+                videos = [v for v in videos_of(super()._real_extract(url)) if v.get('formats')]
+            except ExtractorError as e:  # the link points at one of the photos
+                self.write_debug(f'only the photos: {e}')
         text = re.sub(r'\s*https://t\.co/\w+', '', status.get('full_text') or status.get('text') or '')
         return as_post(self, twid, videos + items, text, traverse_obj(status, ('user', 'name', {str})), text)
 
@@ -450,7 +458,8 @@ class _AswanyRedditIE(RedditIE, plugin_name='aswany'):
                                     traverse_obj(post, ('preview', 'images', 0, 'source', 'width')),
                                     traverse_obj(post, ('preview', 'images', 0, 'source', 'height'))))
         if items:
-            return as_post(self, post.get('id') or 'post', items, post.get('title'), post.get('author'), post.get('selftext'))
+            videos = [v for v in videos_of(info or {}) if v.get('formats')]
+            return as_post(self, post.get('id') or 'post', videos + items, post.get('title'), post.get('author'), post.get('selftext'))
         if info is None:
             raise settled('empty', 'this post has no photos or videos')
         return info

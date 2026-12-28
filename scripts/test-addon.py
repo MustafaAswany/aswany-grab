@@ -137,6 +137,15 @@ class Facebook(unittest.TestCase):
         self.assertEqual([e['formats'][0]['url'] for e in info['entries'] if e.get('formats')], ['https://video.x/900.mp4', 'https://video.x/901.mp4'])
         self.assertEqual(pictures(info), ['4-big.jpg'])
 
+    def test_a_video_that_does_not_come_is_not_a_photo(self):
+        lost = {'__typename': 'Video', 'id': '5', 'thumbnailImage': {'uri': 'https://scontent.x/cover.jpg'}}
+        att = [{'styles': {'__typename': 'StoryAttachmentMultiShareStyleRenderer', 'attachment': {'subattachments': [{'media': lost}, photo(4)]}}}]
+        info, _ = look(POST, {POST: fb(story('30375072258743405', att))})
+        self.assertEqual((len(info['entries']), pictures(info)), (1, ['4-big.jpg']))
+        watch = 'https://www.facebook.com/watch/?v=5'
+        info, ydl = look(POST, {POST: fb(story('30375072258743405', [{'styles': {'attachment': {'media': lost}}}])), watch: fb({'video': video(5)})})
+        self.assertEqual((info['formats'][0]['url'], ydl.asked[-1]), ('https://video.x/5.mp4', watch))
+
     def test_video_post_stays_as_it_was(self):
         att = [{'styles': {'__typename': 'StoryAttachmentVideoStyleRenderer', 'attachment': {'media': video(800)}}}]
         info, _ = look(POST, {POST: fb(story('30375072258743405', att))})
@@ -225,6 +234,12 @@ class Others(unittest.TestCase):
             self.assertEqual(pictures(info)[0], '1?format=jpg&name=orig')
             self.assertEqual(len([e for e in info['entries'] if e.get('formats')]), videos)
             self.assertEqual(info['title'], 'Nice view')
+        original._extract_status = lambda self, twid: {'full_text': 'x', 'extended_entities': {'media': [media(1), clip]}}
+        try:
+            info = look('https://x.com/a/status/124/photo/1', {})[0]
+        finally:
+            original._extract_status = old
+        self.assertEqual(pictures(info), ['1?format=jpg&name=orig'])
 
     def test_reddit(self):
         def post(**kw): return json.dumps([{'data': {'children': [{'data': {'id': 'abc', 'title': 'Cats', 'author': 'me', 'subreddit': 'aww', **kw}}]}}])

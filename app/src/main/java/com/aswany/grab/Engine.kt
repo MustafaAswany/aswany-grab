@@ -251,10 +251,12 @@ object Engine {
                         if (e is CancellationException) throw e
                         val info = r.getOrNull()
                         if (info != null) {
+                            if (richer(info, weak)) weak = info
                             // A quick answer that only has low quality isn't good enough: ask the full way too
-                            val poor = siteOf(url) == "YouTube" && i == 0 && !info.isPlaylist && (info.heights.maxOrNull() ?: 0) in 1..480
-                            if (!poor) return info.takeIf { n -> (n.heights.maxOrNull() ?: 0) >= (weak?.heights?.maxOrNull() ?: 0) } ?: weak
-                            weak = info
+                            val low = siteOf(url) == "YouTube" && i == 0 && !info.isPlaylist && (info.heights.maxOrNull() ?: 0) in 1..480
+                            // The first photos of a long post; the rest may come with the user's login
+                            val partial = info.total > info.itemCount
+                            if (!low && !partial) return weak
                             break
                         }
                         last = e
@@ -279,6 +281,10 @@ object Engine {
             }
             throw failure(ctx, url, last)
         }
+
+    /** Whether [a] offers at least as much as [b]: more items, or the same ones in a better quality. */
+    private fun richer(a: MediaInfo, b: MediaInfo?) = b == null || a.itemCount > b.itemCount ||
+        a.itemCount == b.itemCount && (a.heights.maxOrNull() ?: 0) >= (b.heights.maxOrNull() ?: 0)
 
     private suspend fun analyzeOnce(ctx: Context, url: String, s: Strategy, index: Int): MediaInfo {
         val id = "a" + UUID.randomUUID().toString().take(8)

@@ -31,7 +31,7 @@ object Cookies {
 
     /** The cookie that only exists after logging in, for each site. */
     private val sessions = mapOf(
-        "Instagram" to """(sessionid)=(.+)""", "Facebook" to """(c_user)=(.+)""",
+        "Instagram" to """(sessionid)=(.+)""", "Facebook" to """(xs)=(.+)""",
         "YouTube" to """(SID|__Secure-3PSID)=(.+)""", "Pinterest" to """(_auth)=(1.*)""",
         "TikTok" to """(sessionid)=(.+)""", "X" to """(auth_token)=(.+)""", "Reddit" to """(reddit_session)=(.+)""",
     )
