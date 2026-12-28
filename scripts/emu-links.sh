@@ -11,8 +11,12 @@ adb install -r -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.
 
 login() { # name of the picture, site, other options
   local name=$1 site=$2; shift 2
-  timeout 80 adb shell am instrument -w -e class $P.LoginTest -e site "$site" "$@" $RUN &
-  sleep 26; adb exec-out screencap -p > "shots/$name.png"; wait $!
+  timeout -k 3 45 adb shell am instrument -w -e class $P.LoginTest -e site "$site" "$@" $RUN &
+  sleep 24; timeout -k 3 15 adb exec-out screencap -p > "shots/$name.png"
+  timeout 10 adb shell am force-stop $P; wait $!
+  timeout 20 adb logcat -d -s GRABTEST:I | grep "LOGIN" | sed -E 's/.*GRABTEST: //' | cut -c1-130 | uniq -c | tail -12
+  timeout 10 adb logcat -c
+  date
 }
 
 case "$GITHUB_REF_NAME" in
@@ -25,5 +29,5 @@ case "$GITHUB_REF_NAME" in
   *) adb shell am instrument -w -e class $P.LinksTest $RUN; python3 scripts/walk-links.py;;
 esac
 echo "=====RESULTS====="
-adb logcat -d -s GRABTEST:I AndroidRuntime:E
+timeout 60 adb logcat -d -s GRABTEST:I AndroidRuntime:E
 echo "=====END====="
