@@ -12,6 +12,8 @@ data class ImageItem(
     val url: String,
     val ext: String,
     val headers: Map<String, String> = emptyMap(),
+    /** Other copies of the same picture for when [url] doesn't work, from best to worst. */
+    val others: List<String> = emptyList(),
 )
 
 data class MediaInfo(
@@ -81,7 +83,9 @@ data class Job(
         put("infoPath", infoPath ?: ""); put("strategy", strategy); put("quick", quick)
         put("detail", detail ?: ""); put("login", login ?: ""); put("tries", tries)
         put("images", JSONArray().apply {
-            images.forEach { put(JSONObject().put("url", it.url).put("ext", it.ext).put("headers", JSONObject(it.headers))) }
+            images.forEach {
+                put(JSONObject().put("url", it.url).put("ext", it.ext).put("headers", JSONObject(it.headers)).put("others", JSONArray(it.others)))
+            }
         })
     }
 
@@ -100,8 +104,10 @@ data class Job(
                 images = if (imgs == null) emptyList() else (0 until imgs.length()).map {
                     val i = imgs.getJSONObject(it)
                     val h = i.optJSONObject("headers")
+                    val more = i.optJSONArray("others")
                     ImageItem(i.optString("url"), i.optString("ext"),
-                        h?.keys()?.asSequence()?.associateWith { k -> h.optString(k) } ?: emptyMap())
+                        h?.keys()?.asSequence()?.associateWith { k -> h.optString(k) } ?: emptyMap(),
+                        if (more == null) emptyList() else (0 until more.length()).map { n -> more.getString(n) })
                 },
                 status = Status.valueOf(o.optString("status", "DONE")),
                 error = o.optString("error").ifBlank { null },

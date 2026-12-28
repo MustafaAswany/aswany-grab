@@ -236,11 +236,13 @@ class Others(unittest.TestCase):
 
     def test_pinterest(self):
         def pin(**kw): return json.dumps({'resource_response': {'data': {
-            'id': '5', 'title': 'Pin', 'domain': 'x.com', 'images': {'236x': {'url': 'https://i.pinimg.com/236x/a.jpg', 'width': 236, 'height': 300},
+            'id': '5', 'title': 'Pin', 'domain': 'x.com', 'images': {'600x315': {'url': 'https://i.pinimg.com/600x315/a.jpg', 'width': 600, 'height': 315},
+            '564x': {'url': 'https://i.pinimg.com/564x/a.jpg', 'width': 564, 'height': 752},
             'orig': {'url': 'https://i.pinimg.com/originals/a.jpg', 'width': 1200, 'height': 1600}}, **kw}}})
         url, api = 'https://www.pinterest.com/pin/5/', 'https://www.pinterest.com/resource/PinResource/'
         info, _ = look(url, {api: pin()})
-        self.assertEqual((info['thumbnails'][-1]['url'], info['media_type']), ('https://i.pinimg.com/originals/a.jpg', 'photo'))
+        self.assertEqual((info['media_type'], [t['url'].split('.com/')[1] for t in info['thumbnails'][::-1]]),
+                         ('photo', ['originals/a.jpg', 'originals/a.png', 'originals/a.webp', '564x/a.jpg']))
         info, _ = look(url, {api: pin(embed={'type': 'gif', 'src': 'https://i.pinimg.com/originals/a.gif'})})
         self.assertEqual(info['thumbnails'][-1]['url'], 'https://i.pinimg.com/originals/a.gif')
         slots = [{'images': {'736x': {'url': f'https://i.pinimg.com/736x/{n}.jpg', 'width': 736, 'height': 9}}} for n in 'xyz']

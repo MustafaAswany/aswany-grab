@@ -46,13 +46,15 @@ def settled(reason, why):
     return ExtractorError(f'aswany:{reason} {why}', expected=True)
 
 
-def photo_item(pid, url, width=None, height=None, **info):
+def photo_item(pid, url, width=None, height=None, others=(), **info):
+    """others: addresses of the same photo for when the first doesn't work, from best to worst."""
+    copies = [{'url': url, 'width': int_or_none(width), 'height': int_or_none(height)}, *({'url': o} for o in others)]
     return {
         **info,
         'id': str(pid),
         'media_type': 'photo',
         'formats': [],
-        'thumbnails': [{'url': url, 'width': int_or_none(width), 'height': int_or_none(height)}],
+        'thumbnails': [{**c, 'preference': -n} for n, c in enumerate(copies)][::-1],
     }
 
 
@@ -464,29 +466,39 @@ class AswanyRedditGalleryIE(InfoExtractor):
 
 # ------------------------------------------------------------------ Pinterest
 
+def pin_photo(pid, images, **info):
+    """A photo with its smaller copies, leaving out the sizes Pinterest crops. None if there are no pictures."""
+    sizes = [i for i in (images or {}).values() if isinstance(i, dict) and url_or_none(i.get('url'))]
+    sizes.sort(key=lambda i: ('/originals/' in i['url'], (i.get('width') or 0) * (i.get('height') or 0)), reverse=True)
+    if not sizes:
+        return None
+    best = sizes[0]
+    shape = (best.get('width') or 1) / (best.get('height') or 1)
+    others = [i['url'] for i in sizes[1:] if abs((i.get('width') or 1) / (i.get('height') or 1) / shape - 1) < .03]
+    if '/originals/' in best['url']:  # the original may be of another type than Pinterest says
+        name, _, ext = best['url'].rpartition('.')
+        others = [f'{name}.{e}' for e in ('jpg', 'png', 'webp') if e != ext] + others
+    return photo_item(pid, best['url'], best.get('width'), best.get('height'), others, **info)
+
+
 class _AswanyPinterestIE(PinterestIE, plugin_name='aswany'):
     def _extract_video(self, data, extract_formats=True):
-        def largest(images):
-            all_sizes = [i for i in (images or {}).values() if isinstance(i, dict) and url_or_none(i.get('url'))]
-            return max(all_sizes, key=lambda i: (i.get('width') or 0) * (i.get('height') or 0), default=None)
-
         gif = traverse_obj(data, ('embed', {lambda e: e.get('src') if e.get('type') == 'gif' else None}, {url_or_none}))
         info = super()._extract_video({**data, 'embed': None} if gif else data, extract_formats)
         if not extract_formats or info.get('formats') or info.get('_type') == 'url_transparent':
             return info
-        pages = [
-            largest(i) for i in traverse_obj(data, (
-                (('carousel_data', 'carousel_slots', ..., 'images'),
-                 ('story_pin_data', 'pages', ..., 'blocks', ..., 'image', 'images')), {dict}))]
-        items = [photo_item(f'{info["id"]}-{n}', p['url'], p.get('width'), p.get('height')) for n, p in enumerate(filter(None, pages), 1)]
+        pid = info['id']
+        title = info.get('title') or one_line(info.get('description')) or f'Pin {pid}'
+        pages = traverse_obj(data, ((
+            ('carousel_data', 'carousel_slots', ..., 'images'),
+            ('story_pin_data', 'pages', ..., 'blocks', ..., 'image', 'images')), {dict}))
+        items = [i for i in (pin_photo(f'{pid}-{n}', p) for n, p in enumerate(pages, 1)) if i]
         if len(items) > 1:
-            return as_post(self, info['id'], items, info.get('title') or info.get('description'), info.get('uploader'), info.get('description'))
-        best = {'url': gif} if gif else largest(data.get('images')) or (items[0]['thumbnails'][0] if items else None)
-        if not best:
-            return info
-        return {**photo_item(info['id'], best['url'], best.get('width'), best.get('height')),
-                **{k: v for k, v in info.items() if k not in ('formats', 'thumbnails')},
-                'title': info.get('title') or one_line(info.get('description')) or f'Pin {info["id"]}'}
+            return as_post(self, pid, items, title, info.get('uploader'), info.get('description'))
+        about = {k: v for k, v in info.items() if k not in ('formats', 'thumbnails', 'id', 'title')}
+        if gif:
+            return photo_item(pid, gif, title=title, **about)
+        return pin_photo(pid, data.get('images') or next(iter(pages), None), title=title, **about) or info
 
 
 class AswanyPinItIE(InfoExtractor):

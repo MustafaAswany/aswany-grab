@@ -417,8 +417,12 @@ object Engine {
                 else if (item.str("media_type") == "photo" || site == "Instagram" || site == "Pinterest") {
                     // Thumbnails are sorted from worst to best
                     val th = item.optJSONArray("thumbnails")
-                    val best = th?.takeIf { it.length() > 0 }?.optJSONObject(th.length() - 1)?.str("url") ?: item.str("thumbnail")
-                    if (best != null) images += ImageItem(best, best.substringBefore('?').substringAfterLast('.').lowercase().takeIf { it in IMAGE_EXT } ?: "jpg")
+                    val copies = (0 until (th?.length() ?: 0)).mapNotNull { th?.optJSONObject(it)?.str("url") }.reversed().take(5)
+                        .ifEmpty { listOfNotNull(item.str("thumbnail")) }
+                    copies.firstOrNull()?.let { best ->
+                        val ext = best.substringBefore('?').substringAfterLast('.').lowercase().takeIf { it in IMAGE_EXT } ?: "jpg"
+                        images += ImageItem(best, ext, others = copies.drop(1))
+                    }
                 }
             }
         }
@@ -687,12 +691,17 @@ object Engine {
     fun downloadImages(job: Job, dir: File, onTick: (Tick) -> Unit) {
         val base = job.title.replace(Regex("""[\\/:*?"<>|\n\r]"""), " ").trim().take(60).ifBlank { "image" }
         job.images.forEachIndexed { i, img ->
+            val name = if (job.images.size > 1) "$base ${i + 1}" else base
+            val copies = listOf(img) + img.others.map { img.copy(url = it) }
+            var copy = 0
             var tries = 0
             while (true) {
                 try {
-                    saveImage(img, dir, if (job.images.size > 1) "$base ${i + 1}" else base)
+                    saveImage(copies[copy], dir, name)
                     break
                 } catch (e: java.io.IOException) {
+                    // The site refuses this copy: the next one is smaller, or of another type
+                    if ("HTTP Error 4" in e.message.orEmpty() && copy < copies.size - 1) { copy++; continue }
                     if (++tries >= 3) throw e
                     Thread.sleep(1000L * tries)
                 }

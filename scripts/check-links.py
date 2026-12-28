@@ -77,13 +77,16 @@ def describe(info):
         elif formats:
             out.append('audio')
         elif item.get('thumbnails'):
-            t = item['thumbnails'][-1]
-            try:
-                with urllib.request.urlopen(urllib.request.Request(t['url'], headers={'User-Agent': 'Mozilla/5.0'}), timeout=20) as p:
-                    data = p.read()
-                    real = '%sx%s:%dKB' % (*size_of(data)[:2], len(data) // 1024)
-            except Exception as e:
-                real = f"{e} {urllib.parse.urlparse(t['url']).hostname}/{urllib.parse.urlparse(t['url']).path.split('/')[1]}"
+            failed = 0
+            for t in item['thumbnails'][::-1]:
+                try:
+                    with urllib.request.urlopen(urllib.request.Request(t['url'], headers={'User-Agent': 'Mozilla/5.0'}), timeout=20) as p:
+                        data = p.read()
+                        real = '%sx%s:%dKB' % (*size_of(data)[:2], len(data) // 1024) + (f' (copy {failed + 1})' if failed else '')
+                    break
+                except Exception as e:
+                    failed += 1
+                    real = f"{e} {urllib.parse.urlparse(t['url']).hostname}/{urllib.parse.urlparse(t['url']).path.split('/')[1]}"
             out.append(f"photo{'' if item.get('media_type') == 'photo' else '?'}:{t.get('width')}x{t.get('height')}={real}")
             if not t.get('width') and len(out) < 3:  # how the site scaled it, from the address
                 q = urllib.parse.urlparse(t['url'])
