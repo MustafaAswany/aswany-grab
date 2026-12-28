@@ -6,11 +6,16 @@ import android.os.Looper
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.WebView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -23,6 +28,39 @@ class LoginTest {
     private fun onWeb(f: (WebView) -> Unit) = Handler(Looper.getMainLooper()).post {
         ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
             .filterIsInstance<LoginActivity>().firstNotNullOfOrNull { webIn(it.window.decorView) }?.let(f)
+    }
+
+    /** What happens after the site lets the user in, with made-up cookies: it closes by itself and the engine gets the login. */
+    @Test
+    fun closesAfterLogin() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+        assertFalse("Facebook" in Cookies.loggedInSites(ctx))
+        ctx.startActivity(LoginActivity.intent(ctx, "Facebook").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        Thread.sleep(8_000)
+        assertTrue("the page closed before the login", isOpen())
+        val cm = CookieManager.getInstance()
+        listOf("c_user=100", "xs=made-up").forEach { cm.setCookie("https://www.facebook.com", "$it; domain=.facebook.com; path=/; secure") }
+        Thread.sleep(6_000)
+        val open = isOpen()
+        val sites = Cookies.loggedInSites(ctx)
+        val lines = Cookies.copyFor(ctx, "Facebook", "test")?.readLines().orEmpty()
+        val left = Cookies.copyFor(ctx, "Instagram", "test")
+        Cookies.clear(ctx)
+        Log.i("GRABTEST", "LOGIN open=$open sites=$sites lines=${lines.size} agent=${Cookies.facebookAgent(ctx)}")
+        assertFalse("it stayed open", open)
+        assertEquals(setOf("Facebook"), sites)
+        assertTrue(lines.any { it.startsWith(".facebook.com\t") && it.endsWith("\txs\tmade-up") })
+        assertNull(left)
+        assertTrue(Cookies.loggedInSites(ctx).isEmpty())
+    }
+
+    private fun isOpen(): Boolean {
+        var open = false
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            open = Stage.values().filter { it != Stage.DESTROYED && it != Stage.STOPPED }
+                .any { s -> ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(s).any { it is LoginActivity } }
+        }
+        return open
     }
 
     @Test
