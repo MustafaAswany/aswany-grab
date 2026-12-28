@@ -2,7 +2,7 @@ name: Engine test (emulator)
 
 on:
   push:
-    branches: ['ci-**']
+    branches: ['ci-**', '!ci-try**']
   workflow_dispatch:
 
 jobs:
