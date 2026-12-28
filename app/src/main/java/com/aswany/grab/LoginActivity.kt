@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -29,6 +31,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,7 +67,7 @@ class LoginActivity : ComponentActivity() {
                     val w = web
                     if (w != null && w.canGoBack()) w.goBack() else done()
                 }
-                Column(
+                Surface(Modifier.fillMaxSize(), color = Bg) { Column(
                     Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
@@ -106,6 +109,12 @@ class LoginActivity : ComponentActivity() {
                                 webChromeClient = object : WebChromeClient() {
                                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                         progress = newProgress
+                                        Log.i("GRABTEST", "LOGIN progress $newProgress ${view?.url}")
+                                    }
+
+                                    override fun onConsoleMessage(m: ConsoleMessage?): Boolean {
+                                        Log.i("GRABTEST", "LOGIN console ${m?.message()?.take(200)}")
+                                        return true
                                     }
                                 }
                                 loadUrl(url)
@@ -113,7 +122,7 @@ class LoginActivity : ComponentActivity() {
                             }
                         },
                     )
-                }
+                } }
             }
         }
     }
