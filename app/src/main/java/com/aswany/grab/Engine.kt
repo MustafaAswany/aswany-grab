@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -61,8 +63,13 @@ object Engine {
     @Volatile
     private var addOn: File? = null
 
-    suspend fun init(ctx: Context) = withContext(Dispatchers.IO) {
-        if (ready) return@withContext
+    private val initMutex = Mutex()
+
+    /** Safe to call twice: two at once would unpack the engine over each other. */
+    suspend fun init(ctx: Context) = withContext(Dispatchers.IO) { initMutex.withLock { prepare(ctx) } }
+
+    private fun prepare(ctx: Context) {
+        if (ready) return
         try {
             runCatching { EngineFiles.ensureInstalled(ctx) }
             YoutubeDL.getInstance().init(ctx)
@@ -105,7 +112,31 @@ object Engine {
         else "المحرك محدّث بالفعل (${version(ctx)})"
     }
 
-    private val updateMutex = kotlinx.coroutines.sync.Mutex()
+    private val updateMutex = Mutex()
+
+    @Volatile
+    private var repaired = false
+
+    /** Python itself failed, before yt-dlp could say what's wrong: a file of the engine is missing or damaged. */
+    private fun isBroken(e: Throwable?): Boolean {
+        val m = e?.message.orEmpty()
+        return ("Traceback" in m || "can't open file" in m) && m.lines().none { it.trimStart().startsWith("ERROR") }
+    }
+
+    /** Puts back the engine that came with the app. Once per run is enough: if that doesn't help, it's something else. */
+    private suspend fun repair(ctx: Context): Boolean {
+        if (repaired) return false
+        repaired = true
+        updateMutex.withLock {
+            repeat(20) {
+                if (EngineFiles.lock.writeLock().tryLock()) {
+                    return try { runCatching { EngineFiles.installBundled(ctx) }.isSuccess } finally { EngineFiles.lock.writeLock().unlock() }
+                }
+                delay(500)
+            }
+        }
+        return false
+    }
 
     /**
      * True if a newer engine was installed. Downloads that are running are never disturbed: the new copy
@@ -269,6 +300,10 @@ object Engine {
             }
 
             tryAll(from.coerceIn(0, list.size - 1))?.let { return@withContext it }
+            if (isBroken(last)) {
+                onStage("بيصلّح المحرك…")
+                if (repair(ctx)) tryAll(0)?.let { return@withContext it }
+            }
             val kind = kindOf(last?.message)
             if (kind != ErrorKind.NETWORK && !isSettled(last)) {
                 // A page the engine doesn't know: take the picture it shows when it's shared. Not for the sites it
@@ -590,6 +625,10 @@ object Engine {
                 }.exceptionOrNull() ?: break
                 if (e is CancellationException) throw e
                 if (e is YoutubeDL.CanceledException || isCanceled()) throw YoutubeDL.CanceledException()
+                if (isBroken(e)) {
+                    onTick(Tick(-1f, stage = "بيصلّح المحرك…"))
+                    if (repair(ctx)) continue
+                }
                 when (kindOf(e.message)) {
                     ErrorKind.SPACE, ErrorKind.UNSUPPORTED, ErrorKind.EMPTY, ErrorKind.UNKNOWN -> throw failure(ctx, job.url, e)
                     ErrorKind.NETWORK -> if (drops++ < 5) {

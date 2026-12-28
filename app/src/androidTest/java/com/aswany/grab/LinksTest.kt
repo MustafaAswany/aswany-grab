@@ -4,9 +4,13 @@ import android.graphics.BitmapFactory
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -71,6 +75,20 @@ class LinksTest {
         val end = System.currentTimeMillis() + 90_000
         while (System.currentTimeMillis() < end && Downloads.get(job.id)?.status in setOf(Status.QUEUED, Status.RUNNING)) Thread.sleep(300)
         log("RENEWED ${Downloads.get(job.id)?.status} ${Downloads.get(job.id)?.savedUris?.size} ${Downloads.get(job.id)?.detail}")
+    }
+
+    /** The worst case: a file of the engine is lost, and everything fails until it's back. */
+    @Test
+    fun repairsItself() = runBlocking {
+        List(3) { async(Dispatchers.IO) { Engine.init(ctx) } }.awaitAll()
+        val main = File(ctx.noBackupFilesDir, "youtubedl-android/yt-dlp/yt-dlp/yt_dlp/__init__.py")
+        log("REPAIR start=${main.exists()} ${EngineFiles.version(ctx)}")
+        assertTrue(main.delete())
+        assertEquals(null, EngineFiles.version(ctx))
+        val stages = ArrayList<String>()
+        val r = runCatching { Engine.analyze(ctx, "https://www.pinterest.com/pin/664281013778109217/") { stages += it } }
+        log("REPAIR ok=${r.isSuccess} ${r.exceptionOrNull()?.let { (it as? GrabException)?.detail }} stages=$stages back=${main.exists()} ${EngineFiles.version(ctx)}")
+        assertTrue(main.exists() && r.isSuccess)
     }
 
     @Test
