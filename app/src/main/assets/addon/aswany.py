@@ -83,7 +83,7 @@ NOT_THE_POST = ('comment', 'feedback', 'actors', 'owner', 'profile', 'ufi')
 
 def fb_open(ie, url, pid, note):
     """The page and where it really is. Raises when Facebook asks for a login instead of showing it."""
-    page, urlh = ie._download_webpage_handle(url, pid, note, headers={'Sec-Fetch-Site': 'none'})
+    page, urlh = ie._download_webpage_handle(url, pid, note)
     if re.match(r'/(?:login|checkpoint)\b', urllib.parse.urlparse(urlh.url).path):
         raise ExtractorError('login required: Facebook shows this only to logged-in users', expected=True)
     return page, urlh.url
