@@ -11,8 +11,8 @@ adb install -r -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.
 
 login() { # name of the picture, site, other options
   local name=$1 site=$2; shift 2
-  timeout -k 3 45 adb shell am instrument -w -e class $P.LoginTest -e site "$site" "$@" $RUN &
-  sleep 24; timeout -k 3 15 adb exec-out screencap -p > "shots/$name.png"
+  timeout -k 3 60 adb shell am instrument -w -e class $P.LoginTest -e site "$site" "$@" $RUN &
+  sleep 36; timeout -k 3 15 adb exec-out screencap -p > "shots/$name.png"
   timeout 10 adb shell am force-stop $P; wait $!
   timeout 20 adb logcat -d -s GRABTEST:I | grep "LOGIN" | sed -E 's/.*GRABTEST: //' | cut -c1-130 | uniq -c | tail -12
   timeout 10 adb logcat -c
@@ -21,9 +21,10 @@ login() { # name of the picture, site, other options
 
 case "$GITHUB_REF_NAME" in
   *logins*)
-    n=0; for s in Facebook Instagram YouTube Pinterest TikTok X Reddit; do login "$n-$s" $s; n=$((n + 1)); done
-    login 7-fb-php Facebook -e page https://m.facebook.com/login.php
-    login 8-fb-desktop Facebook -e page https://www.facebook.com/login/ -e agent "Mozilla/5.0_(X11;_Linux_x86_64)_AppleWebKit/537.36_(KHTML,_like_Gecko)_Chrome/143.0.0.0_Safari/537.36"
+    login 0-Facebook Facebook
+    login 1-fb-php Facebook -e page https://m.facebook.com/login.php
+    login 2-fb-desktop Facebook -e page https://www.facebook.com/login/ -e agent "Mozilla/5.0_(X11;_Linux_x86_64)_AppleWebKit/537.36_(KHTML,_like_Gecko)_Chrome/143.0.0.0_Safari/537.36"
+    n=3; for s in Instagram YouTube X Pinterest TikTok Reddit; do login "$n-$s" $s; n=$((n + 1)); done
     ;;
   *walk*) python3 scripts/walk-links.py;;
   *) adb shell am instrument -w -e class $P.LinksTest $RUN; python3 scripts/walk-links.py;;

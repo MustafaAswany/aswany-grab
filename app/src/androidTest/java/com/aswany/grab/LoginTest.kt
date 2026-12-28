@@ -36,7 +36,7 @@ class LoginTest {
         args.getString("page")?.let { p ->
             onWeb { w -> args.getString("agent")?.let { w.settings.userAgentString = it.replace('_', ' ') }; w.loadUrl(p) }
         }
-        Thread.sleep(17_000)
+        Thread.sleep(27_000)
         onWeb { Log.i("GRABTEST", "LOGINPAGE $site ${it.url?.take(100)} webview=${WebView.getCurrentWebViewPackage()?.versionName}") }
         Thread.sleep(6_000)
     }

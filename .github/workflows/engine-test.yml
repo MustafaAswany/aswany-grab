@@ -19,7 +19,7 @@ jobs:
         with:
           gradle-version: '8.14.3'
       - name: Fetch engine
-        run: if [ -f scripts/fetch-engine.sh ]; then bash scripts/fetch-engine.sh; fi
+        run: bash scripts/fetch-engine.sh && python3 scripts/test-addon.py
       - name: KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -30,7 +30,9 @@ jobs:
       - name: Run on emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          # The login pages need a browser as new as the one on people's phones, which older images don't have
+          api-level: ${{ contains(github.ref_name, 'logins') && 36 || 34 }}
+          ram-size: 4096M
           target: google_apis
           arch: x86_64
           disk-size: 4096M
