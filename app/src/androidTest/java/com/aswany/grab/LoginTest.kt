@@ -38,6 +38,9 @@ class LoginTest {
         ctx.startActivity(LoginActivity.intent(ctx, "Facebook").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         Thread.sleep(8_000)
         assertTrue("the page closed before the login", isOpen())
+        // Off the internet from here: the real site would throw the made-up login away
+        onWeb { it.settings.blockNetworkLoads = true; it.loadUrl("about:blank") }
+        Thread.sleep(1_500)
         val cm = CookieManager.getInstance()
         listOf("c_user=100", "xs=made-up").forEach { cm.setCookie("https://www.facebook.com", "$it; domain=.facebook.com; path=/; secure") }
         Thread.sleep(6_000)
