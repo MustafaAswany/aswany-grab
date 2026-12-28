@@ -53,7 +53,10 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -96,6 +99,15 @@ fun extractUrl(text: String?): String? {
     val m = Regex("""https?://[^\s<>"']+""").find(text) ?: return null
     return m.value.trimEnd(')', ']', '.', ',', '!', '؟', '،')
 }
+
+/**
+ * For text that may be English inside the Arabic screens: laid out in its own direction (otherwise the end of a cut
+ * line is lost), and still starting from the right.
+ */
+val AnyLanguage = TextStyle(textDirection = TextDirection.Content, textAlign = TextAlign.Right)
+
+/** Keeps the pieces of a mixed Arabic and English line in their order. */
+fun isolate(s: String) = "\u2068$s\u2069"
 
 fun formatSize(bytes: Long): String = when {
     bytes <= 0 -> ""
@@ -214,12 +226,12 @@ fun PickerContent(info: MediaInfo, onAgain: () -> Unit, onDownload: (Job) -> Uni
             }
         }
         Spacer(Modifier.height(12.dp))
-        Text(info.title, fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(info.title, Modifier.fillMaxWidth(), fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, style = AnyLanguage)
         val meta = listOfNotNull(
             info.site, info.uploader,
             if (info.isPlaylist) "قايمة تشغيل" + (if (info.itemCount > 1) " (${info.itemCount} فيديو)" else "")
             else if (info.itemCount > 1) "${info.itemCount} عناصر" else null,
-        ).joinToString("  ·  ")
+        ).joinToString("  ·  ") { isolate(it) }
         Text(meta, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (info.total > info.itemCount) {
             val logged = remember(info) { info.site in Cookies.loggedInSites(ctx) }

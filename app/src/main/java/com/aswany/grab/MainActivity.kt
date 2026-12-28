@@ -427,7 +427,7 @@ fun JobCard(job: Job) {
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(job.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Text(job.title, Modifier.fillMaxWidth(), maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, style = AnyLanguage)
                 Spacer(Modifier.height(2.dp))
                 val status = when (job.status) {
                     Status.QUEUED -> "مستني دوره"
@@ -440,7 +440,7 @@ fun JobCard(job: Job) {
                     Status.FAILED -> "فشل"
                     Status.CANCELED -> "اتلغى"
                 }
-                Text("${job.label()}  ·  $status", color = if (job.status == Status.FAILED) MaterialTheme3Error else Muted, fontSize = 12.sp)
+                Text("${isolate(job.label())}  ·  ${isolate(status)}", color = if (job.status == Status.FAILED) MaterialTheme3Error else Muted, fontSize = 12.sp)
             }
             when (job.status) {
                 Status.QUEUED, Status.RUNNING -> IconButton({ Downloads.cancel(ctx, job.id) }) { Icon(Icons.Rounded.Close, null, tint = Muted) }

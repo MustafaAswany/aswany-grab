@@ -1,7 +1,8 @@
 package com.aswany.grab
 
-import android.app.Activity
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -13,44 +14,30 @@ import androidx.test.runner.lifecycle.Stage
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Opens every site's login page and takes a picture of it: a page that doesn't open makes the login useless. */
+/** Opens one site's login page (-e site Facebook) and keeps it on the screen, for scripts/emu-links.sh to take a picture. */
 @RunWith(AndroidJUnit4::class)
 class LoginTest {
-    private val inst = InstrumentationRegistry.getInstrumentation()
-    private val ctx = inst.targetContext.applicationContext
-
-    private fun shot(name: String) {
-        inst.uiAutomation.executeShellCommand("screencap -p /sdcard/login-$name.png").close()
-        Thread.sleep(2000)
-    }
-
     private fun webIn(v: View): WebView? = v as? WebView
         ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { webIn(g.getChildAt(it)) } }
 
-    private fun onWeb(f: (WebView) -> Unit) = inst.runOnMainSync {
+    private fun onWeb(f: (WebView) -> Unit) = Handler(Looper.getMainLooper()).post {
         ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-            .filterIsInstance<LoginActivity>().firstNotNullOfOrNull { a: Activity -> webIn(a.window.decorView) }?.let(f)
-    }
-
-    private fun open(site: String) {
-        ctx.startActivity(LoginActivity.intent(ctx, site).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-        Thread.sleep(16_000)
-        onWeb { Log.i("GRABTEST", "LOGINPAGE $site ${it.url?.take(90)} webview=${WebView.getCurrentWebViewPackage()?.versionName}") }
+            .filterIsInstance<LoginActivity>().firstNotNullOfOrNull { webIn(it.window.decorView) }?.let(f)
     }
 
     @Test
-    fun pages() {
-        for ((n, site) in Cookies.sites.map { it.first }.withIndex()) {
-            open(site)
-            shot("$n-$site")
+    fun page() {
+        val args = InstrumentationRegistry.getArguments()
+        val site = args.getString("site") ?: return
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+        ctx.startActivity(LoginActivity.intent(ctx, site).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        Thread.sleep(3_000)
+        // Another address for the same page, to compare
+        args.getString("page")?.let { p ->
+            onWeb { w -> args.getString("agent")?.let { w.settings.userAgentString = it.replace('_', ' ') }; w.loadUrl(p) }
         }
-        open("Facebook")
-        val desktop = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
-        for ((n, w) in listOf("https://m.facebook.com/login.php" to null, "https://www.facebook.com/login/" to desktop).withIndex()) {
-            onWeb { v -> w.second?.let { v.settings.userAgentString = it }; v.loadUrl(w.first) }
-            Thread.sleep(14_000)
-            onWeb { Log.i("GRABTEST", "LOGINPAGE fb$n ${it.url?.take(90)}") }
-            shot("8$n-Facebook")
-        }
+        Thread.sleep(17_000)
+        onWeb { Log.i("GRABTEST", "LOGINPAGE $site ${it.url?.take(100)} webview=${WebView.getCurrentWebViewPackage()?.versionName}") }
+        Thread.sleep(6_000)
     }
 }
